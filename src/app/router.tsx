@@ -3,6 +3,9 @@ import { Loader2 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { StudioShell } from '@/components/layout/StudioShell'
 import { AuthPage } from '@/features/auth/AuthPage'
+import { OnboardingPhotosPage } from '@/features/onboarding/OnboardingPhotosPage'
+import { OnboardingStylePage } from '@/features/onboarding/OnboardingStylePage'
+import { OnboardingMannequinPage } from '@/features/onboarding/OnboardingMannequinPage'
 import { HomeDashboardPage } from '@/features/dashboard/HomeDashboardPage'
 import { PhaseRoutePreview } from '@/features/shared/PhaseRoutePreview'
 
@@ -53,58 +56,13 @@ export function AppRouter() {
         <Route element={<ProtectedRoute />}>
           <Route element={<StudioShell />}>
             {/* Screen 2: Onboarding Step 1 */}
-            <Route
-              path="/onboarding/photos"
-              element={
-                <PhaseRoutePreview
-                  phaseLabel="Phase 2 — Onboarding & Mannequin Studio"
-                  eyebrow="Onboarding · Step 1 of 3"
-                  title="Identity & Gender-Adaptive 5-Photo Capture"
-                  description="Upload 5 private reference angles with dynamic Male | Female pose-guide silhouettes, Brazilian sizing presets (P/M/G, 38/40/42, BR shoes), and client-side WebP compression."
-                  highlights={[
-                    'Male | Female selector dynamically swapping all 5 SVG pose guides & BR sizing presets',
-                    'First Name input printed bold & centered on every Editorial Outfit Card',
-                    'Private mannequin-refs bucket upload with instant LGPD deletion guarantee',
-                  ]}
-                />
-              }
-            />
+            <Route path="/onboarding/photos" element={<OnboardingPhotosPage />} />
 
             {/* Screen 3: Onboarding Step 2 */}
-            <Route
-              path="/onboarding/style"
-              element={
-                <PhaseRoutePreview
-                  phaseLabel="Phase 2 — Onboarding & Mannequin Studio"
-                  eyebrow="Onboarding · Step 2 of 3"
-                  title="Style Archetypes, Places & Weekly Schedule"
-                  description="Configure your style archetypes, fit preference, hard constraints (No prints, R$ budget ceiling), preferred Brazilian stores, and Curitiba weekly places."
-                  highlights={[
-                    'Editable Weekly Places: Home Office, School Run, Saturday Church, Family Outing',
-                    'Hard constraints & preferred retailers (Renner, C&A, Zara)',
-                    'Curitiba, Brazil (-25.4284, -49.2733) hourly weather calibration',
-                  ]}
-                />
-              }
-            />
+            <Route path="/onboarding/style" element={<OnboardingStylePage />} />
 
             {/* Screen 4: Onboarding Step 3 */}
-            <Route
-              path="/onboarding/mannequin"
-              element={
-                <PhaseRoutePreview
-                  phaseLabel="Phase 2 — Onboarding & Mannequin Studio"
-                  eyebrow="Onboarding · Step 3 of 3"
-                  title="Virtual Mannequin Review & Approval Gate"
-                  description="Inspect Front, 45°, and Side renders on the #E2E1DF seamless cyclorama before locking Mannequin v1 as your permanent styling anchor."
-                  highlights={[
-                    'Versioned identity lock (v1, v2, ...) — never silently overwritten',
-                    'Explicit approval gate + "This doesn\'t look like me" retake guidance',
-                    'Starter neutral studio outfit verification',
-                  ]}
-                />
-              }
-            />
+            <Route path="/onboarding/mannequin" element={<OnboardingMannequinPage />} />
 
             {/* Screen 5: Home Studio Dashboard */}
             <Route path="/" element={<HomeDashboardPage />} />

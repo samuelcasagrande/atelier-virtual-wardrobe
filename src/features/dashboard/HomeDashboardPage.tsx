@@ -10,6 +10,8 @@ import {
   UserCheck,
 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
+import { useMannequinStudio } from '@/hooks/useMannequinStudio'
+import { usePrivateSignedUrls } from '@/hooks/usePrivateSignedUrls'
 import {
   EditorialOutfitCard,
   type EditorialOutfitPiece,
@@ -135,6 +137,12 @@ const SAMPLE_TRIO: Array<{
 
 export function HomeDashboardPage() {
   const { user, profile } = useAuth()
+  const { activeMannequin, urlNonce } = useMannequinStudio()
+  const { data: mannequinSignedUrls = {} } = usePrivateSignedUrls(
+    'mannequin-renders',
+    [activeMannequin?.render_front_path],
+    urlNonce
+  )
   const navigate = useNavigate()
   const [tryOnUrl, setTryOnUrl] = useState('')
   const [autoCompleteWardrobe, setAutoCompleteWardrobe] = useState(true)
@@ -147,6 +155,11 @@ export function HomeDashboardPage() {
       'SAMUEL'
   )
 
+  const activeGender = profile?.gender === 'female' ? 'female' : 'male'
+  const activeVersion = activeMannequin?.version ?? 1
+  const activeMannequinUrl = activeMannequin?.render_front_path
+    ? mannequinSignedUrls[activeMannequin.render_front_path] ?? null
+    : null
   const onboardingCompleted = Boolean(profile?.onboarding_completed)
 
   const handleQuickTryOn = (e: React.FormEvent) => {
@@ -279,7 +292,9 @@ export function HomeDashboardPage() {
             <EditorialOutfitCard
               key={look.id}
               ownerName={ownerName}
-              mannequinVersion={1}
+              gender={activeGender}
+              mannequinImageUrl={activeMannequinUrl}
+              mannequinVersion={activeVersion}
               occasion={look.occasion}
               reasonLine={look.reasonLine}
               pieces={look.pieces}

@@ -79,6 +79,7 @@ function GoogleMarkSvg() {
 export function AuthPage() {
   const {
     user,
+    profile,
     isInitializing,
     authError,
     clearAuthError,
@@ -98,7 +99,9 @@ export function AuthPage() {
   const [confirmationMessage, setConfirmationMessage] = useState<string | null>(null)
 
   if (!isInitializing && user) {
-    return <Navigate to="/" replace />
+    const destination =
+      profile && profile.onboarding_completed === false ? '/onboarding/photos' : '/'
+    return <Navigate to={destination} replace />
   }
 
   const handleGoogleClick = async () => {

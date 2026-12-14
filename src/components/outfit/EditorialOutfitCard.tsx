@@ -1,5 +1,10 @@
 import { AlertTriangle, Download, ExternalLink, Lock, Share2, SlidersHorizontal } from 'lucide-react'
-import type { GarmentCategory, OutfitQaStatus, SlotSourceType } from '@/types/database'
+import type {
+  GarmentCategory,
+  GenderPreset,
+  OutfitQaStatus,
+  SlotSourceType,
+} from '@/types/database'
 import { extractFirstName, formatBrl } from '@/lib/formatters'
 import { Badge } from '@/components/ui/Badge'
 import { StudioGarmentSvg, StudioMannequinFigure } from '@/components/outfit/StudioGarmentSvg'
@@ -17,6 +22,7 @@ export interface EditorialOutfitPiece {
 
 export interface EditorialOutfitCardProps {
   ownerName: string
+  gender?: GenderPreset
   mannequinImageUrl?: string | null
   mannequinVersion?: number
   pieces: EditorialOutfitPiece[]
@@ -44,6 +50,7 @@ export interface EditorialOutfitCardProps {
  */
 export function EditorialOutfitCard({
   ownerName,
+  gender = 'male',
   mannequinImageUrl,
   mannequinVersion = 1,
   pieces,
@@ -138,6 +145,7 @@ export function EditorialOutfitCard({
               />
             ) : (
               <StudioMannequinFigure
+                gender={gender}
                 outerwearHex={outerwearHex}
                 topHex={topHex}
                 bottomHex={bottomHex}
