@@ -10,41 +10,16 @@ const corsHeaders: Record<string, string> = {
 
 type RenderAngle = "front" | "angle45" | "side";
 
-interface GenerateMannequinRequest {
-  action: "generate_mannequin";
-  mannequin_id: string;
-  angle: RenderAngle;
-}
-
-interface GenerateFlatlayRequest {
-  action: "generate_flatlay";
-  source_image_path: string;
-  category: string;
-  color_name?: string;
-  dominant_hex?: string;
-}
-
-type StudioRequest = GenerateMannequinRequest | GenerateFlatlayRequest;
-
 interface GeminiPart {
   text?: string;
-  inlineData?: {
-    mimeType: string;
-    data: string;
-  };
-  inline_data?: {
-    mime_type: string;
-    data: string;
-  };
+  inlineData?: { mimeType: string; data: string };
+  inline_data?: { mime_type: string; data: string };
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: {
-      ...corsHeaders,
-      "Content-Type": "application/json",
-    },
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 }
 
@@ -77,11 +52,11 @@ function buildMannequinPrompt(params: {
 }): string {
   const angleDirective: Record<RenderAngle, string> = {
     front:
-      "CAMERA ANGLE: Straight-on FRONT full-body studio portrait (0°), facing directly toward the camera, relaxed natural standing posture, arms resting naturally at sides with slight separation from torso.",
+      "CAMERA ANGLE: Straight-on FRONT full-body studio portrait (0 degrees), facing directly toward the camera, relaxed natural standing posture, arms resting naturally at sides with slight separation from torso.",
     angle45:
-      "CAMERA ANGLE: Three-quarter 45-DEGREE ANGLE full-body studio portrait (45°), body angled 45 degrees toward camera right with face looking calmly toward the camera, natural editorial stance.",
+      "CAMERA ANGLE: Three-quarter 45-DEGREE ANGLE full-body studio portrait (45 degrees), body angled 45 degrees toward camera right with face looking calmly toward the camera, natural editorial stance.",
     side:
-      "CAMERA ANGLE: Clean 90-DEGREE SIDE PROFILE full-body studio portrait (90°), standing upright in profile showing natural posture and body silhouette.",
+      "CAMERA ANGLE: Clean 90-DEGREE SIDE PROFILE full-body studio portrait (90 degrees), standing upright in profile showing natural posture and body silhouette.",
   };
 
   const outfitDescription =
@@ -95,101 +70,171 @@ function buildMannequinPrompt(params: {
     angleDirective[params.angle],
     `SUBJECT CALIBRATION: ${params.gender === "female" ? "Female" : "Male"} subject, ${params.sizingSystem} sizing (Tops ${params.sizes.tops ?? "M"}, Bottoms ${params.sizes.bottoms ?? "40"}, Shoes ${params.sizes.shoes ?? "41"}), ${params.preferredFit} fit, style aesthetic: ${params.styleArchetypes.join(", ")}.`,
     outfitDescription,
-    "STUDIO ENVIRONMENT & FRAMING (NON-NEGOTIABLE): Seamless warm light-stone cyclorama studio background (#E2E1DF) with soft diffused architectural studio lighting and subtle natural contact shadow beneath the shoes. Full head-to-shoe vertical 4:5 portrait framing with generous breathing room above the head and below the shoes—NEVER crop the top of the head, hair, or footwear. Clean photorealistic fashion lookbook photography, sharp focus, no text, no watermarks, no split panels.",
+    "STUDIO ENVIRONMENT & FRAMING (NON-NEGOTIABLE): Seamless warm light-stone cyclorama studio background (#E2E1DF) with soft diffused architectural studio lighting and subtle natural contact shadow beneath the shoes. Full head-to-shoe vertical 4:5 portrait framing with generous breathing room above the head and below the shoes - NEVER crop the top of the head, hair, or footwear. Clean photorealistic fashion lookbook photography, sharp focus, no text, no watermarks, no split panels.",
   ].join("\n\n");
+}
+
+function extractGeminiErrorMessage(rawText: string): string {
+  try {
+    const parsed = JSON.parse(rawText) as { error?: { message?: string; status?: string } };
+    if (parsed.error?.message) {
+      return parsed.error.message;
+    }
+  } catch {
+    // plain text fallback
+  }
+  return rawText.slice(0, 260);
+}
+
+async function attemptGeminiModel(params: {
+  apiKey: string;
+  model: string;
+  parts: GeminiPart[];
+  includeImageConfig: boolean;
+  aspectRatio: string;
+}): Promise<
+  | { ok: true; bytes: Uint8Array; mimeType: string; model: string }
+  | { ok: false; status: number; message: string }
+> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    params.model
+  )}:generateContent`;
+
+  const generationConfig: Record<string, unknown> = {
+    responseModalities: ["IMAGE", "TEXT"],
+  };
+  if (params.includeImageConfig) {
+    generationConfig.imageConfig = { aspectRatio: params.aspectRatio };
+  }
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": params.apiKey,
+    },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: params.parts }],
+      generationConfig,
+    }),
+  });
+
+  if (!response.ok) {
+    const raw = await response.text();
+    return {
+      ok: false,
+      status: response.status,
+      message: extractGeminiErrorMessage(raw),
+    };
+  }
+
+  const payload = (await response.json()) as {
+    candidates?: Array<{
+      finishReason?: string;
+      content?: { parts?: GeminiPart[] };
+    }>;
+  };
+
+  const outputParts = payload.candidates?.[0]?.content?.parts ?? [];
+  for (const part of outputParts) {
+    const inline = part.inlineData ?? part.inline_data;
+    if (inline?.data) {
+      const mimeType =
+        ("mimeType" in inline ? inline.mimeType : inline.mime_type) || "image/png";
+      return {
+        ok: true,
+        bytes: base64ToUint8Array(inline.data),
+        mimeType,
+        model: params.model,
+      };
+    }
+  }
+
+  const finishReason = payload.candidates?.[0]?.finishReason ?? "UNKNOWN";
+  return {
+    ok: false,
+    status: 502,
+    message: `Model returned no image data (finishReason: ${finishReason}).`,
+  };
 }
 
 async function callGeminiImageGeneration(params: {
   apiKey: string;
   parts: GeminiPart[];
   aspectRatio?: string;
-}): Promise<{ bytes: Uint8Array; mimeType: string; model: string }> {
+}): Promise<
+  | { ok: true; bytes: Uint8Array; mimeType: string; model: string }
+  | { ok: false; status: number; message: string; isQuotaOrBilling: boolean }
+> {
   const configuredModel = Deno.env.get("GEMINI_IMAGE_MODEL")?.trim();
   const candidateModels = Array.from(
     new Set(
       [
         configuredModel,
         "gemini-nano-banana-3",
-        "gemini-nano-banana-2.1",
-        "gemini-3.1-flash-image",
+        "gemini-3.1-flash-image-preview",
+        "gemini-3-pro-image-preview",
         "gemini-2.5-flash-image",
       ].filter((m): m is string => Boolean(m))
     )
   );
 
-  let lastError = "No Gemini image model succeeded.";
+  const aspectRatio = params.aspectRatio ?? "4:5";
+  const attemptLogs: string[] = [];
+  let sawQuotaOrBilling = false;
+  let lastStatus = 500;
 
   for (const model of candidateModels) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model
-    )}:generateContent`;
-
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": params.apiKey,
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: "user",
-            parts: params.parts,
-          },
-        ],
-        generationConfig: {
-          responseModalities: ["IMAGE", "TEXT"],
-          imageConfig: {
-            aspectRatio: params.aspectRatio ?? "4:5",
-          },
-        },
-      }),
+    let result = await attemptGeminiModel({
+      apiKey: params.apiKey,
+      model,
+      parts: params.parts,
+      includeImageConfig: true,
+      aspectRatio,
     });
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      lastError = `${model} (${response.status}): ${errorText.slice(0, 300)}`;
-      // Retry next fallback model only on 404 / unsupported model / unavailable
-      if (response.status === 404 || response.status === 400) {
-        continue;
-      }
-      throw new Error(lastError);
+    // Retry without imageConfig if the model rejects that optional field with 400
+    if (!result.ok && result.status === 400 && result.message.toLowerCase().includes("imageconfig")) {
+      result = await attemptGeminiModel({
+        apiKey: params.apiKey,
+        model,
+        parts: params.parts,
+        includeImageConfig: false,
+        aspectRatio,
+      });
     }
 
-    const payload = (await response.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: GeminiPart[];
-        };
-      }>;
-    };
-
-    const outputParts = payload.candidates?.[0]?.content?.parts ?? [];
-    for (const part of outputParts) {
-      const inline = part.inlineData ?? part.inline_data;
-      if (inline?.data) {
-        const mimeType =
-          ("mimeType" in inline ? inline.mimeType : inline.mime_type) ||
-          "image/png";
-        return {
-          bytes: base64ToUint8Array(inline.data),
-          mimeType,
-          model,
-        };
-      }
+    if (result.ok) {
+      return result;
     }
 
-    lastError = `${model} returned no image bytes in response candidates.`;
+    lastStatus = result.status;
+    attemptLogs.push(`${model} [${result.status}]: ${result.message}`);
+    console.error(`[ai-render-studio] ${model} failed (${result.status}): ${result.message}`);
+
+    if (result.status === 429 || result.status === 403) {
+      sawQuotaOrBilling = true;
+      // Keep trying other models (e.g., flash image may have quota when pro does not)
+      continue;
+    }
+    if (result.status === 404 || result.status === 400) {
+      continue;
+    }
+    break;
   }
 
-  throw new Error(lastError);
+  return {
+    ok: false,
+    status: lastStatus,
+    message: attemptLogs[attemptLogs.length - 1] || "All Gemini image models failed.",
+    isQuotaOrBilling: sawQuotaOrBilling,
+  };
 }
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
-
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method not allowed" }, 405);
   }
@@ -206,17 +251,10 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Supabase runtime environment unavailable." }, 500);
     }
 
-    // Create user-scoped client (enforces all RLS & storage folder isolation policies)
     const userJwt = authHeader.replace(/^Bearer\s+/i, "").trim();
     const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-      global: {
-        headers: {
-          Authorization: `Bearer ${userJwt}`,
-        },
-      },
-      auth: {
-        persistSession: false,
-      },
+      global: { headers: { Authorization: `Bearer ${userJwt}` } },
+      auth: { persistSession: false },
     });
 
     const {
@@ -228,11 +266,15 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Invalid or expired user session." }, 401);
     }
 
-    const body = (await req.json()) as StudioRequest;
+    const body = (await req.json()) as {
+      action?: string;
+      mannequin_id?: string;
+      angle?: RenderAngle;
+    };
 
-    if (body.action !== "generate_mannequin") {
+    if (body.action !== "generate_mannequin" || !body.mannequin_id) {
       return jsonResponse(
-        { error: `Unsupported studio action: ${(body as { action?: string }).action}` },
+        { error: "Invalid studio action or missing mannequin_id." },
         400
       );
     }
@@ -240,7 +282,6 @@ Deno.serve(async (req: Request) => {
     const angle: RenderAngle =
       body.angle === "angle45" || body.angle === "side" ? body.angle : "front";
 
-    // Fetch profile and owned mannequin row (RLS verified)
     const [{ data: profile }, { data: mannequin, error: mannequinErr }] =
       await Promise.all([
         supabase
@@ -263,11 +304,11 @@ Deno.serve(async (req: Request) => {
     }
 
     const refEntries: Array<{ label: string; path: string | null }> = [
-      { label: "Reference 1 — Full Body Front", path: mannequin.ref_full_front_path },
-      { label: "Reference 2 — Full Body Side", path: mannequin.ref_full_side_path },
-      { label: "Reference 3 — Face Front", path: mannequin.ref_face_front_path },
-      { label: "Reference 4 — Face 45° Left", path: mannequin.ref_face_left45_path },
-      { label: "Reference 5 — Face 45° Right", path: mannequin.ref_face_right45_path },
+      { label: "Reference 1 - Full Body Front", path: mannequin.ref_full_front_path },
+      { label: "Reference 2 - Full Body Side", path: mannequin.ref_full_side_path },
+      { label: "Reference 3 - Face Front", path: mannequin.ref_face_front_path },
+      { label: "Reference 4 - Face 45 Left", path: mannequin.ref_face_left45_path },
+      { label: "Reference 5 - Face 45 Right", path: mannequin.ref_face_right45_path },
     ];
 
     const uploadedRefs = refEntries.filter((e): e is { label: string; path: string } =>
@@ -276,10 +317,7 @@ Deno.serve(async (req: Request) => {
 
     if (uploadedRefs.length === 0) {
       return jsonResponse(
-        {
-          error:
-            "Upload at least 1 reference photo (5 recommended) before generating your AI mannequin.",
-        },
+        { error: "Upload at least 1 reference photo before generating your AI mannequin." },
         400
       );
     }
@@ -313,25 +351,18 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // Download private reference images and construct multimodal Gemini parts
     const parts: GeminiPart[] = [{ text: prompt }];
-
     for (const ref of uploadedRefs) {
       const { data: blob, error: dlErr } = await supabase.storage
         .from("mannequin-refs")
         .download(ref.path);
-
-      if (dlErr || !blob) {
-        continue;
-      }
-
+      if (dlErr || !blob) continue;
       const arrayBuffer = await blob.arrayBuffer();
-      const base64 = uint8ArrayToBase64(new Uint8Array(arrayBuffer));
       parts.push({ text: ref.label });
       parts.push({
         inlineData: {
           mimeType: blob.type || "image/webp",
-          data: base64,
+          data: uint8ArrayToBase64(new Uint8Array(arrayBuffer)),
         },
       });
     }
@@ -343,7 +374,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Mark mannequin rendering while Gemini runs
+    const previousStatus = mannequin.status || "draft";
     await supabase
       .from("mannequins")
       .update({ status: "rendering" })
@@ -354,6 +385,32 @@ Deno.serve(async (req: Request) => {
       parts,
       aspectRatio: "4:5",
     });
+
+    if (!generated.ok) {
+      await supabase
+        .from("mannequins")
+        .update({ status: previousStatus })
+        .eq("id", mannequin.id);
+
+      if (generated.isQuotaOrBilling) {
+        return jsonResponse({
+          status: "manual_bridge",
+          provider: "manual_bridge",
+          angle,
+          reason: `Gemini API rejected image generation (${generated.status}): ${generated.message}. Enable billing on your Google AI Studio key for live API renders, or use the $0 Manual Studio Bridge below.`,
+          prompt,
+        });
+      }
+
+      return jsonResponse(
+        {
+          status: "error",
+          error: `Gemini image generation failed (${generated.status}): ${generated.message}`,
+          prompt,
+        },
+        200
+      );
+    }
 
     const ext =
       generated.mimeType === "image/jpeg"
@@ -385,10 +442,7 @@ Deno.serve(async (req: Request) => {
 
     const { error: updateErr } = await supabase
       .from("mannequins")
-      .update({
-        [columnKey]: storagePath,
-        status: "pending_approval",
-      })
+      .update({ [columnKey]: storagePath, status: "pending_approval" })
       .eq("id", mannequin.id);
 
     if (updateErr) {
@@ -409,6 +463,7 @@ Deno.serve(async (req: Request) => {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unexpected render error.";
-    return jsonResponse({ error: message }, 500);
+    console.error("[ai-render-studio] Unhandled error:", message);
+    return jsonResponse({ status: "error", error: message }, 200);
   }
 });

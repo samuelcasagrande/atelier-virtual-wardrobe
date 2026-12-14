@@ -320,7 +320,19 @@ export function useMannequinStudio() {
       })
 
       if (error) {
-        throw new Error(error.message || 'AI render studio request failed.')
+        let detailedMessage = error.message || 'AI render studio request failed.'
+        try {
+          const ctx = (error as { context?: Response }).context
+          if (ctx && typeof ctx.json === 'function') {
+            const payload = (await ctx.json()) as { error?: string; message?: string }
+            if (payload.error || payload.message) {
+              detailedMessage = payload.error || payload.message || detailedMessage
+            }
+          }
+        } catch {
+          // Keep original error message
+        }
+        throw new Error(detailedMessage)
       }
       if (!data) {
         throw new Error('Empty response from AI render studio.')
