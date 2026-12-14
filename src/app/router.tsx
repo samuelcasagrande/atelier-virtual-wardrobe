@@ -7,6 +7,8 @@ import { OnboardingPhotosPage } from '@/features/onboarding/OnboardingPhotosPage
 import { OnboardingStylePage } from '@/features/onboarding/OnboardingStylePage'
 import { OnboardingMannequinPage } from '@/features/onboarding/OnboardingMannequinPage'
 import { HomeDashboardPage } from '@/features/dashboard/HomeDashboardPage'
+import { WardrobePage } from '@/features/wardrobe/WardrobePage'
+import { WardrobeItemFormPage } from '@/features/wardrobe/WardrobeItemFormPage'
 import { PhaseRoutePreview } from '@/features/shared/PhaseRoutePreview'
 
 function ProtectedRoute() {
@@ -104,54 +106,11 @@ export function AppRouter() {
             />
 
             {/* Screen 8: Digital Wardrobe */}
-            <Route
-              path="/wardrobe"
-              element={
-                <PhaseRoutePreview
-                  phaseLabel="Phase 3 — Digital Wardrobe"
-                  eyebrow="Owned Closet"
-                  title="Digital Wardrobe & Laundry Status"
-                  description="4-column editorial catalog of owned clothes with BR size, color, weather, and brand filters, gap insights, cost-per-wear, and 1-tap Laundry / Drying / Clean toggles."
-                  highlights={[
-                    'Strict separation between Owned Wardrobe and Store URL Wishlist items',
-                    '1-tap Mark Laundry / Drying / Clean drawer (auto-excluded from Daily Trio while drying)',
-                    'Tabular R$ cost-per-wear & wear count tracking',
-                  ]}
-                />
-              }
-            />
+            <Route path="/wardrobe" element={<WardrobePage />} />
 
             {/* Screen 9: Add & Edit Clothing Item */}
-            <Route
-              path="/wardrobe/new"
-              element={
-                <PhaseRoutePreview
-                  phaseLabel="Phase 3 — Digital Wardrobe"
-                  eyebrow="Catalog Studio"
-                  title="Add Clothing Item & Studio Flat-Lay Cutout"
-                  description="Upload a garment photo or autofill from a store URL, toggle between Studio Flat-Lay and Original Photo, and auto-tag color hex, fabric, and Curitiba weather suitability."
-                  highlights={[
-                    'Studio Flat-Lay ⇄ Original Photo toggle with color-truth verification indicator',
-                    'Server-side extract-product-url autofill for Renner, C&A, and JSON-LD stores',
-                    'Client-side WebP ≤ 1200px compression prior to private bucket upload',
-                  ]}
-                />
-              }
-            />
-            <Route
-              path="/wardrobe/:id/edit"
-              element={
-                <PhaseRoutePreview
-                  phaseLabel="Phase 3 — Digital Wardrobe"
-                  eyebrow="Catalog Studio"
-                  title="Edit Clothing Item"
-                  description="Update garment metadata, Brazilian sizing, fabric notes, and color-verified studio flat-lay cutouts."
-                  highlights={[
-                    'Editable BR size, price paid (tabular R$), purchase date, and weather/occasion tags',
-                  ]}
-                />
-              }
-            />
+            <Route path="/wardrobe/new" element={<WardrobeItemFormPage />} />
+            <Route path="/wardrobe/:id/edit" element={<WardrobeItemFormPage />} />
 
             {/* Screen 10: Outfit Builder Studio */}
             <Route

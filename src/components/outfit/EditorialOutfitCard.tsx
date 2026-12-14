@@ -89,44 +89,57 @@ export function EditorialOutfitCard({
       {/* Signature 58% / 42% Two-Column Studio Frame */}
       <div className={`grid grid-cols-[58%_42%] ${minHeightClass}`}>
         {/* LEFT ~58%: Seamless Studio Cyclorama (#E2E1DF light / #201F1D dark) */}
-        <div className="relative flex flex-col items-center justify-between border-r border-hairline bg-cyclorama px-3 py-4 sm:px-5 sm:py-5">
+        <div
+          className={`relative flex flex-col items-center justify-between border-r border-hairline bg-cyclorama ${
+            variant === 'compact' ? 'px-2.5 py-3.5' : 'px-3 py-4 sm:px-5 sm:py-5'
+          }`}
+        >
           {/* Top Provenance / Earned Trust QA Pill */}
-          <div className="flex w-full items-center justify-between gap-2">
+          <div className="flex w-full items-center justify-between gap-1.5">
             {qaStatus === 'verified' && (
-              <Badge variant="verified" className="shadow-2xs">
-                <Lock className="h-3 w-3 stroke-[1.75]" />
-                <span>Identity Locked · v{mannequinVersion}</span>
+              <Badge
+                variant="verified"
+                className={`whitespace-nowrap shadow-2xs ${
+                  variant === 'compact' ? 'px-2 py-0.5 text-[10px]' : ''
+                }`}
+              >
+                <Lock className="h-2.5 w-2.5 shrink-0 stroke-[1.9]" />
+                <span>
+                  {variant === 'compact'
+                    ? `Locked · v${mannequinVersion}`
+                    : `Identity Locked · v${mannequinVersion}`}
+                </span>
               </Badge>
             )}
             {qaStatus === 'pending' && (
-              <Badge variant="neutral">
+              <Badge variant="neutral" className="whitespace-nowrap">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-bronze" />
                 <span>Render Pending</span>
               </Badge>
             )}
             {qaStatus === 'manual_bridge' && (
-              <Badge variant="neutral">
+              <Badge variant="neutral" className="whitespace-nowrap">
                 <span>Studio Bridge · v{mannequinVersion}</span>
               </Badge>
             )}
             {(qaStatus === 'identity_drift' || qaStatus === 'color_mismatch') && (
-              <Badge variant="drift">
-                <AlertTriangle className="h-3 w-3 stroke-[1.75]" />
+              <Badge variant="drift" className="whitespace-nowrap">
+                <AlertTriangle className="h-3 w-3 shrink-0 stroke-[1.75]" />
                 <span>
-                  {qaStatus === 'identity_drift' ? 'Identity Drift Flagged' : 'Color Mismatch'}
+                  {qaStatus === 'identity_drift' ? 'Identity Drift' : 'Color Mismatch'}
                 </span>
               </Badge>
             )}
 
             {occasion && (
-              <span className="hidden rounded-full border border-hairline bg-surface/85 px-2.5 py-0.5 text-[10.5px] font-medium tracking-[0.05em] text-secondary uppercase backdrop-blur-xs sm:inline-block">
+              <span className="hidden max-w-[115px] truncate whitespace-nowrap rounded-full border border-hairline bg-surface/85 px-2 py-0.5 text-[10px] font-medium tracking-[0.05em] text-secondary uppercase backdrop-blur-xs sm:inline-block">
                 {occasion}
               </span>
             )}
           </div>
 
           {/* Full-Body Mannequin Stage — Strict `object-contain` so head & shoes NEVER crop */}
-          <div className="relative my-auto flex h-full max-h-[470px] w-full items-center justify-center py-2">
+          <div className="relative my-auto flex h-full max-h-[470px] w-full items-center justify-center py-1.5">
             {qaStatus === 'pending' ? (
               <div
                 className="flex h-[390px] w-[150px] flex-col items-center justify-center rounded-[10px] border border-hairline/70 bg-studio-well/80 animate-pulse"

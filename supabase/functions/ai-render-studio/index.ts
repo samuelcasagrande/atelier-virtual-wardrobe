@@ -42,6 +42,16 @@ function base64ToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
+function extractGeminiErrorMessage(rawText: string): string {
+  try {
+    const parsed = JSON.parse(rawText) as { error?: { message?: string } };
+    if (parsed.error?.message) return parsed.error.message;
+  } catch {
+    // fallback plain text
+  }
+  return rawText.slice(0, 260);
+}
+
 function buildMannequinPrompt(params: {
   angle: RenderAngle;
   gender: string;
@@ -74,19 +84,25 @@ function buildMannequinPrompt(params: {
   ].join("\n\n");
 }
 
-function extractGeminiErrorMessage(rawText: string): string {
-  try {
-    const parsed = JSON.parse(rawText) as { error?: { message?: string; status?: string } };
-    if (parsed.error?.message) {
-      return parsed.error.message;
-    }
-  } catch {
-    // plain text fallback
-  }
-  return rawText.slice(0, 260);
+function buildFlatlayPrompt(params: {
+  category: string;
+  colorName?: string;
+  dominantHex?: string;
+  name?: string;
+}): string {
+  const colorInstruction = params.dominantHex
+    ? `STRICT COLOR TRUTH: Preserve the EXACT fabric color ${params.colorName ? `(${params.colorName} ` : "("}${params.dominantHex}) from the uploaded garment photograph without shifting hue, saturation, or warmth.`
+    : "STRICT COLOR TRUTH: Preserve the EXACT fabric color, weave texture, stitching, and hardware from the uploaded garment photograph without shifting hue or saturation.";
+
+  return [
+    "You are ATELIER Studio's luxury e-commerce flat-lay product photographer.",
+    `TASK: Transform the uploaded clothing photograph into a crisp, neatly folded/laid-out TOP-DOWN STUDIO FLAT-LAY photograph of ONLY this single ${params.category} garment${params.name ? ` (${params.name})` : ""}.`,
+    colorInstruction,
+    "COMPOSITION & BACKDROP: Centered top-down 1:1 studio flat-lay on a completely seamless, uniform warm stone surface (#ECEBE8) with soft even overhead studio lighting and ultra-subtle natural fabric folds. Remove any hanger, person, background clutter, tags, or hands. Do NOT crop sleeves, collars, hems, or shoe toes. No text, no borders, no watermarks.",
+  ].join("\n\n");
 }
 
-async function attemptGeminiModel(params: {
+async function attemptGeminiImageModel(params: {
   apiKey: string;
   model: string;
   parts: GeminiPart[];
@@ -185,7 +201,7 @@ async function callGeminiImageGeneration(params: {
   let lastStatus = 500;
 
   for (const model of candidateModels) {
-    let result = await attemptGeminiModel({
+    let result = await attemptGeminiImageModel({
       apiKey: params.apiKey,
       model,
       parts: params.parts,
@@ -193,9 +209,12 @@ async function callGeminiImageGeneration(params: {
       aspectRatio,
     });
 
-    // Retry without imageConfig if the model rejects that optional field with 400
-    if (!result.ok && result.status === 400 && result.message.toLowerCase().includes("imageconfig")) {
-      result = await attemptGeminiModel({
+    if (
+      !result.ok &&
+      result.status === 400 &&
+      result.message.toLowerCase().includes("imageconfig")
+    ) {
+      result = await attemptGeminiImageModel({
         apiKey: params.apiKey,
         model,
         parts: params.parts,
@@ -204,9 +223,7 @@ async function callGeminiImageGeneration(params: {
       });
     }
 
-    if (result.ok) {
-      return result;
-    }
+    if (result.ok) return result;
 
     lastStatus = result.status;
     attemptLogs.push(`${model} [${result.status}]: ${result.message}`);
@@ -214,12 +231,9 @@ async function callGeminiImageGeneration(params: {
 
     if (result.status === 429 || result.status === 403) {
       sawQuotaOrBilling = true;
-      // Keep trying other models (e.g., flash image may have quota when pro does not)
       continue;
     }
-    if (result.status === 404 || result.status === 400) {
-      continue;
-    }
+    if (result.status === 404 || result.status === 400) continue;
     break;
   }
 
@@ -231,13 +245,72 @@ async function callGeminiImageGeneration(params: {
   };
 }
 
+async function callGeminiVisionJson(params: {
+  apiKey: string;
+  parts: GeminiPart[];
+}): Promise<{ data: Record<string, unknown>; model: string }> {
+  const configuredTextModel = Deno.env.get("GEMINI_TEXT_MODEL")?.trim();
+  const candidateModels = Array.from(
+    new Set(
+      [
+        configuredTextModel,
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+      ].filter((m): m is string => Boolean(m))
+    )
+  );
+
+  let lastError = "No Gemini vision tagging model succeeded.";
+
+  for (const model of candidateModels) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent`;
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": params.apiKey,
+      },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: params.parts }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.2,
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      const raw = await response.text();
+      lastError = `${model} (${response.status}): ${extractGeminiErrorMessage(raw)}`;
+      if (response.status === 404 || response.status === 400 || response.status === 429) {
+        continue;
+      }
+      throw new Error(lastError);
+    }
+
+    const payload = (await response.json()) as {
+      candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
+    };
+    const text = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (text) {
+      const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+      return {
+        data: JSON.parse(cleaned) as Record<string, unknown>,
+        model,
+      };
+    }
+  }
+
+  throw new Error(lastError);
+}
+
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-  if (req.method !== "POST") {
-    return jsonResponse({ error: "Method not allowed" }, 405);
-  }
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
 
   try {
     const authHeader = req.headers.get("Authorization");
@@ -257,210 +330,347 @@ Deno.serve(async (req: Request) => {
       auth: { persistSession: false },
     });
 
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser(userJwt);
-
+    const { data: { user }, error: authError } = await supabase.auth.getUser(userJwt);
     if (authError || !user) {
       return jsonResponse({ error: "Invalid or expired user session." }, 401);
     }
 
-    const body = (await req.json()) as {
-      action?: string;
-      mannequin_id?: string;
-      angle?: RenderAngle;
-    };
-
-    if (body.action !== "generate_mannequin" || !body.mannequin_id) {
-      return jsonResponse(
-        { error: "Invalid studio action or missing mannequin_id." },
-        400
-      );
-    }
-
-    const angle: RenderAngle =
-      body.angle === "angle45" || body.angle === "side" ? body.angle : "front";
-
-    const [{ data: profile }, { data: mannequin, error: mannequinErr }] =
-      await Promise.all([
-        supabase
-          .from("profiles")
-          .select(
-            "display_name, gender, sizing_system, default_sizes, preferred_fit, style_archetypes"
-          )
-          .eq("id", user.id)
-          .maybeSingle(),
-        supabase
-          .from("mannequins")
-          .select("*")
-          .eq("id", body.mannequin_id)
-          .eq("user_id", user.id)
-          .single(),
-      ]);
-
-    if (mannequinErr || !mannequin) {
-      return jsonResponse({ error: "Mannequin record not found." }, 404);
-    }
-
-    const refEntries: Array<{ label: string; path: string | null }> = [
-      { label: "Reference 1 - Full Body Front", path: mannequin.ref_full_front_path },
-      { label: "Reference 2 - Full Body Side", path: mannequin.ref_full_side_path },
-      { label: "Reference 3 - Face Front", path: mannequin.ref_face_front_path },
-      { label: "Reference 4 - Face 45 Left", path: mannequin.ref_face_left45_path },
-      { label: "Reference 5 - Face 45 Right", path: mannequin.ref_face_right45_path },
-    ];
-
-    const uploadedRefs = refEntries.filter((e): e is { label: string; path: string } =>
-      Boolean(e.path)
-    );
-
-    if (uploadedRefs.length === 0) {
-      return jsonResponse(
-        { error: "Upload at least 1 reference photo before generating your AI mannequin." },
-        400
-      );
-    }
-
-    const prompt = buildMannequinPrompt({
-      angle,
-      gender: profile?.gender === "female" ? "female" : "male",
-      sizingSystem: profile?.sizing_system || "BR",
-      sizes:
-        (profile?.default_sizes as {
-          tops?: string;
-          bottoms?: string;
-          shoes?: string;
-        }) ?? {},
-      preferredFit: profile?.preferred_fit || "Regular",
-      styleArchetypes: profile?.style_archetypes ?? ["Minimalist", "Smart Casual"],
-    });
-
+    const body = (await req.json()) as Record<string, unknown>;
+    const action = String(body.action ?? "");
     const configuredProvider = Deno.env.get("RENDER_PROVIDER")?.trim().toLowerCase();
     const geminiApiKey = Deno.env.get("GEMINI_API_KEY")?.trim();
 
-    if (configuredProvider === "manual_bridge" || !geminiApiKey) {
-      return jsonResponse({
-        status: "manual_bridge",
-        provider: "manual_bridge",
-        angle,
-        reason: !geminiApiKey
-          ? "GEMINI_API_KEY is not configured in Supabase Edge Function Secrets yet."
-          : "RENDER_PROVIDER is set to manual_bridge ($0 dev mode).",
-        prompt,
-      });
-    }
+    // ------------------------------------------------------------------------
+    // ACTION 1: GENERATE MANNEQUIN ANGLE
+    // ------------------------------------------------------------------------
+    if (action === "generate_mannequin") {
+      const mannequinId = String(body.mannequin_id ?? "");
+      if (!mannequinId) {
+        return jsonResponse({ error: "Missing mannequin_id." }, 400);
+      }
 
-    const parts: GeminiPart[] = [{ text: prompt }];
-    for (const ref of uploadedRefs) {
-      const { data: blob, error: dlErr } = await supabase.storage
-        .from("mannequin-refs")
-        .download(ref.path);
-      if (dlErr || !blob) continue;
-      const arrayBuffer = await blob.arrayBuffer();
-      parts.push({ text: ref.label });
-      parts.push({
-        inlineData: {
-          mimeType: blob.type || "image/webp",
-          data: uint8ArrayToBase64(new Uint8Array(arrayBuffer)),
-        },
-      });
-    }
+      const angle: RenderAngle =
+        body.angle === "angle45" || body.angle === "side" ? body.angle : "front";
 
-    if (parts.length <= 1) {
-      return jsonResponse(
-        { error: "Could not read reference photos from private storage." },
-        500
+      const [{ data: profile }, { data: mannequin, error: mannequinErr }] =
+        await Promise.all([
+          supabase
+            .from("profiles")
+            .select(
+              "display_name, gender, sizing_system, default_sizes, preferred_fit, style_archetypes"
+            )
+            .eq("id", user.id)
+            .maybeSingle(),
+          supabase
+            .from("mannequins")
+            .select("*")
+            .eq("id", mannequinId)
+            .eq("user_id", user.id)
+            .single(),
+        ]);
+
+      if (mannequinErr || !mannequin) {
+        return jsonResponse({ error: "Mannequin record not found." }, 404);
+      }
+
+      const refEntries: Array<{ label: string; path: string | null }> = [
+        { label: "Reference 1 - Full Body Front", path: mannequin.ref_full_front_path },
+        { label: "Reference 2 - Full Body Side", path: mannequin.ref_full_side_path },
+        { label: "Reference 3 - Face Front", path: mannequin.ref_face_front_path },
+        { label: "Reference 4 - Face 45 Left", path: mannequin.ref_face_left45_path },
+        { label: "Reference 5 - Face 45 Right", path: mannequin.ref_face_right45_path },
+      ];
+
+      const uploadedRefs = refEntries.filter(
+        (e): e is { label: string; path: string } => Boolean(e.path)
       );
-    }
+      if (uploadedRefs.length === 0) {
+        return jsonResponse(
+          { error: "Upload at least 1 reference photo before generating your AI mannequin." },
+          400
+        );
+      }
 
-    const previousStatus = mannequin.status || "draft";
-    await supabase
-      .from("mannequins")
-      .update({ status: "rendering" })
-      .eq("id", mannequin.id);
+      const prompt = buildMannequinPrompt({
+        angle,
+        gender: profile?.gender === "female" ? "female" : "male",
+        sizingSystem: profile?.sizing_system || "BR",
+        sizes:
+          (profile?.default_sizes as {
+            tops?: string;
+            bottoms?: string;
+            shoes?: string;
+          }) ?? {},
+        preferredFit: profile?.preferred_fit || "Regular",
+        styleArchetypes: profile?.style_archetypes ?? ["Minimalist", "Smart Casual"],
+      });
 
-    const generated = await callGeminiImageGeneration({
-      apiKey: geminiApiKey,
-      parts,
-      aspectRatio: "4:5",
-    });
-
-    if (!generated.ok) {
-      await supabase
-        .from("mannequins")
-        .update({ status: previousStatus })
-        .eq("id", mannequin.id);
-
-      if (generated.isQuotaOrBilling) {
+      if (configuredProvider === "manual_bridge" || !geminiApiKey) {
         return jsonResponse({
           status: "manual_bridge",
           provider: "manual_bridge",
           angle,
-          reason: `Gemini API rejected image generation (${generated.status}): ${generated.message}. Enable billing on your Google AI Studio key for live API renders, or use the $0 Manual Studio Bridge below.`,
+          reason: !geminiApiKey
+            ? "GEMINI_API_KEY is not configured in Supabase Edge Function Secrets yet."
+            : "RENDER_PROVIDER is set to manual_bridge ($0 dev mode).",
           prompt,
         });
       }
 
-      return jsonResponse(
-        {
+      const parts: GeminiPart[] = [{ text: prompt }];
+      for (const ref of uploadedRefs) {
+        const { data: blob, error: dlErr } = await supabase.storage
+          .from("mannequin-refs")
+          .download(ref.path);
+        if (dlErr || !blob) continue;
+        const arrayBuffer = await blob.arrayBuffer();
+        parts.push({ text: ref.label });
+        parts.push({
+          inlineData: {
+            mimeType: blob.type || "image/webp",
+            data: uint8ArrayToBase64(new Uint8Array(arrayBuffer)),
+          },
+        });
+      }
+
+      if (parts.length <= 1) {
+        return jsonResponse(
+          { error: "Could not read reference photos from private storage." },
+          500
+        );
+      }
+
+      const previousStatus = mannequin.status || "draft";
+      await supabase
+        .from("mannequins")
+        .update({ status: "rendering" })
+        .eq("id", mannequin.id);
+
+      const generated = await callGeminiImageGeneration({
+        apiKey: geminiApiKey,
+        parts,
+        aspectRatio: "4:5",
+      });
+
+      if (!generated.ok) {
+        await supabase
+          .from("mannequins")
+          .update({ status: previousStatus })
+          .eq("id", mannequin.id);
+        if (generated.isQuotaOrBilling) {
+          return jsonResponse({
+            status: "manual_bridge",
+            provider: "manual_bridge",
+            angle,
+            reason: `Gemini API rejected image generation (${generated.status}): ${generated.message}. Enable billing on your Google AI Studio key or use the $0 Manual Studio Bridge below.`,
+            prompt,
+          });
+        }
+        return jsonResponse({
           status: "error",
           error: `Gemini image generation failed (${generated.status}): ${generated.message}`,
           prompt,
-        },
-        200
-      );
+        });
+      }
+
+      const ext =
+        generated.mimeType === "image/jpeg"
+          ? "jpg"
+          : generated.mimeType === "image/webp"
+            ? "webp"
+            : "png";
+      const storagePath = `${user.id}/v${mannequin.version}/render_${angle}.${ext}`;
+
+      const { error: uploadErr } = await supabase.storage
+        .from("mannequin-renders")
+        .upload(storagePath, generated.bytes, {
+          contentType: generated.mimeType,
+          cacheControl: "3600",
+          upsert: true,
+        });
+
+      if (uploadErr) throw new Error(`Storage upload failed: ${uploadErr.message}`);
+
+      const columnKey =
+        angle === "front"
+          ? "render_front_path"
+          : angle === "angle45"
+            ? "render_angle45_path"
+            : "render_side_path";
+
+      const { error: updateErr } = await supabase
+        .from("mannequins")
+        .update({ [columnKey]: storagePath, status: "pending_approval" })
+        .eq("id", mannequin.id);
+
+      if (updateErr) throw new Error(`Mannequin update failed: ${updateErr.message}`);
+
+      const { data: signed } = await supabase.storage
+        .from("mannequin-renders")
+        .createSignedUrl(storagePath, 3600);
+
+      return jsonResponse({
+        status: "rendered",
+        provider: "gemini",
+        model: generated.model,
+        angle,
+        storage_path: storagePath,
+        signed_url: signed?.signedUrl ?? null,
+      });
     }
 
-    const ext =
-      generated.mimeType === "image/jpeg"
-        ? "jpg"
-        : generated.mimeType === "image/webp"
-          ? "webp"
-          : "png";
+    // ------------------------------------------------------------------------
+    // ACTION 2: GENERATE STUDIO FLAT-LAY CUTOUT FOR WARDROBE ITEM
+    // ------------------------------------------------------------------------
+    if (action === "generate_flatlay") {
+      const originalPath = String(body.original_image_path ?? "");
+      const category = String(body.category ?? "tops");
+      const colorName = typeof body.color_name === "string" ? body.color_name : undefined;
+      const dominantHex = typeof body.dominant_hex === "string" ? body.dominant_hex : undefined;
+      const itemName = typeof body.name === "string" ? body.name : undefined;
 
-    const storagePath = `${user.id}/v${mannequin.version}/render_${angle}.${ext}`;
+      if (!originalPath) {
+        return jsonResponse({ error: "Missing original_image_path." }, 400);
+      }
 
-    const { error: uploadErr } = await supabase.storage
-      .from("mannequin-renders")
-      .upload(storagePath, generated.bytes, {
-        contentType: generated.mimeType,
-        cacheControl: "3600",
-        upsert: true,
+      const prompt = buildFlatlayPrompt({
+        category,
+        colorName,
+        dominantHex,
+        name: itemName,
       });
 
-    if (uploadErr) {
-      throw new Error(`Storage upload failed: ${uploadErr.message}`);
+      if (configuredProvider === "manual_bridge" || !geminiApiKey) {
+        return jsonResponse({
+          status: "manual_bridge",
+          provider: "manual_bridge",
+          reason: !geminiApiKey
+            ? "GEMINI_API_KEY is not configured in Supabase Edge Function Secrets."
+            : "RENDER_PROVIDER is set to manual_bridge ($0 dev mode).",
+          prompt,
+        });
+      }
+
+      const { data: blob, error: dlErr } = await supabase.storage
+        .from("wardrobe-items")
+        .download(originalPath);
+      if (dlErr || !blob) {
+        return jsonResponse({ error: "Could not download original garment photo." }, 404);
+      }
+
+      const arrayBuffer = await blob.arrayBuffer();
+      const parts: GeminiPart[] = [
+        { text: prompt },
+        {
+          inlineData: {
+            mimeType: blob.type || "image/webp",
+            data: uint8ArrayToBase64(new Uint8Array(arrayBuffer)),
+          },
+        },
+      ];
+
+      const generated = await callGeminiImageGeneration({
+        apiKey: geminiApiKey,
+        parts,
+        aspectRatio: "1:1",
+      });
+
+      if (!generated.ok) {
+        if (generated.isQuotaOrBilling) {
+          return jsonResponse({
+            status: "manual_bridge",
+            provider: "manual_bridge",
+            reason: `Gemini flat-lay quota/billing error (${generated.status}): ${generated.message}`,
+            prompt,
+          });
+        }
+        return jsonResponse({
+          status: "error",
+          error: `Flat-lay generation failed (${generated.status}): ${generated.message}`,
+        });
+      }
+
+      const ext =
+        generated.mimeType === "image/jpeg"
+          ? "jpg"
+          : generated.mimeType === "image/webp"
+            ? "webp"
+            : "png";
+      const flatlayPath = `${user.id}/flatlays/${crypto.randomUUID()}.${ext}`;
+
+      const { error: uploadErr } = await supabase.storage
+        .from("wardrobe-items")
+        .upload(flatlayPath, generated.bytes, {
+          contentType: generated.mimeType,
+          cacheControl: "3600",
+          upsert: true,
+        });
+
+      if (uploadErr) throw new Error(`Flat-lay storage upload failed: ${uploadErr.message}`);
+
+      const { data: signed } = await supabase.storage
+        .from("wardrobe-items")
+        .createSignedUrl(flatlayPath, 3600);
+
+      return jsonResponse({
+        status: "rendered",
+        provider: "gemini",
+        model: generated.model,
+        flatlay_image_path: flatlayPath,
+        signed_url: signed?.signedUrl ?? null,
+      });
     }
 
-    const columnKey =
-      angle === "front"
-        ? "render_front_path"
-        : angle === "angle45"
-          ? "render_angle45_path"
-          : "render_side_path";
+    // ------------------------------------------------------------------------
+    // ACTION 3: AUTO-TAG GARMENT VIA GEMINI VISION
+    // ------------------------------------------------------------------------
+    if (action === "auto_tag_garment") {
+      const imagePath = String(body.original_image_path ?? "");
+      if (!imagePath) {
+        return jsonResponse({ error: "Missing original_image_path." }, 400);
+      }
+      if (!geminiApiKey) {
+        return jsonResponse({
+          status: "error",
+          error: "GEMINI_API_KEY secret is required for AI Auto-Tagging.",
+        });
+      }
 
-    const { error: updateErr } = await supabase
-      .from("mannequins")
-      .update({ [columnKey]: storagePath, status: "pending_approval" })
-      .eq("id", mannequin.id);
+      const { data: blob, error: dlErr } = await supabase.storage
+        .from("wardrobe-items")
+        .download(imagePath);
+      if (dlErr || !blob) {
+        return jsonResponse({ error: "Could not download garment photo for tagging." }, 404);
+      }
 
-    if (updateErr) {
-      throw new Error(`Mannequin update failed: ${updateErr.message}`);
+      const arrayBuffer = await blob.arrayBuffer();
+      const taggingPrompt = [
+        "Analyze this clothing photograph and return ONLY a valid JSON object matching this exact schema:",
+        '{ "name": string, "category": "outerwear"|"tops"|"bottoms"|"shoes"|"accessories", "subcategory": string, "color_name": string, "dominant_hex": "#RRGGBB", "fabric_notes": string, "weather_tags": ("hot"|"mild"|"cool"|"rain")[], "occasion_tags": string[], "detected_items": string[] }',
+        "Rules: Keep name concise and editorial (2-4 words, e.g. 'Olive Twill Overshirt'). dominant_hex must be the true garment color hex (not background). If this is a mirror outfit photo showing multiple garments, list up to 4 garment titles in detected_items and focus primary fields on the main piece.",
+      ].join("\n");
+
+      const { data, model } = await callGeminiVisionJson({
+        apiKey: geminiApiKey,
+        parts: [
+          { text: taggingPrompt },
+          {
+            inlineData: {
+              mimeType: blob.type || "image/webp",
+              data: uint8ArrayToBase64(new Uint8Array(arrayBuffer)),
+            },
+          },
+        ],
+      });
+
+      return jsonResponse({
+        status: "tagged",
+        model,
+        tags: data,
+      });
     }
 
-    const { data: signed } = await supabase.storage
-      .from("mannequin-renders")
-      .createSignedUrl(storagePath, 3600);
-
-    return jsonResponse({
-      status: "rendered",
-      provider: "gemini",
-      model: generated.model,
-      angle,
-      storage_path: storagePath,
-      signed_url: signed?.signedUrl ?? null,
-    });
+    return jsonResponse({ error: `Unsupported action: ${action}` }, 400);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unexpected render error.";
     console.error("[ai-render-studio] Unhandled error:", message);
