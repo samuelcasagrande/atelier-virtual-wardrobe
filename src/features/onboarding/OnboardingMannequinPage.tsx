@@ -8,8 +8,10 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  KeyRound,
   Loader2,
   Lock,
+  RefreshCw,
   Sparkles,
   Upload,
 } from 'lucide-react'
@@ -25,10 +27,7 @@ import { usePrivateSignedUrls } from '@/hooks/usePrivateSignedUrls'
 import { OnboardingHeader } from '@/features/onboarding/components/OnboardingHeader'
 import { REFERENCE_POSE_SLOTS } from '@/features/onboarding/components/PoseGuideSvg'
 import { parseProfileDefaultSizes } from '@/features/onboarding/utils/sizingPresets'
-import {
-  StudioGarmentSvg,
-  StudioMannequinFigure,
-} from '@/components/outfit/StudioGarmentSvg'
+import { StudioGarmentSvg } from '@/components/outfit/StudioGarmentSvg'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import type { GenderPreset, SizingSystem } from '@/types/database'
@@ -52,7 +51,7 @@ const STARTER_OUTFIT_PIECES = [
   },
   {
     slot: 'shoes' as const,
-    label: 'MINIMAL STUDIO SNEAKERS',
+    label: 'MINIMAL SNEAKERS',
     hex: '#242220',
   },
 ]
@@ -80,12 +79,17 @@ export function OnboardingMannequinPage() {
     urlNonce,
     uploadRenderAngle,
     isUploadingRender,
+    generateAiMannequinAngle,
     approveMannequin,
     isApprovingMannequin,
   } = useMannequinStudio()
 
   const [selectedAngle, setSelectedAngle] =
     useState<MannequinRenderAngleKey>('front')
+  const [generatingStatus, setGeneratingStatus] = useState<string | null>(null)
+  const [lastRenderedModel, setLastRenderedModel] = useState<string | null>(null)
+  const [bridgeNotice, setBridgeNotice] = useState<string | null>(null)
+  const [serverPrompt, setServerPrompt] = useState<string | null>(null)
   const [showBridgePanel, setShowBridgePanel] = useState(false)
   const [showRetakeGuidance, setShowRetakeGuidance] = useState(false)
   const [copiedPrompt, setCopiedPrompt] = useState(false)
@@ -137,27 +141,92 @@ export function OnboardingMannequinPage() {
     urlNonce
   )
 
-  const activeRenderPath =
-    selectedAngle === 'front'
-      ? workingMannequin?.render_front_path
-      : selectedAngle === 'angle45'
-        ? workingMannequin?.render_angle45_path
-        : workingMannequin?.render_side_path
+  const getAngleRenderUrl = (angle: MannequinRenderAngleKey): string | null => {
+    const path =
+      angle === 'front'
+        ? workingMannequin?.render_front_path
+        : angle === 'angle45'
+          ? workingMannequin?.render_angle45_path
+          : workingMannequin?.render_side_path
+    return path ? renderSignedUrls[path] ?? null : null
+  }
 
-  const activeRenderUrl = activeRenderPath
-    ? renderSignedUrls[activeRenderPath]
-    : null
+  const activeRenderUrl = getAngleRenderUrl(selectedAngle)
+  const renderedAnglesCount = (['front', 'angle45', 'side'] as const).filter((a) =>
+    Boolean(
+      a === 'front'
+        ? workingMannequin?.render_front_path
+        : a === 'angle45'
+          ? workingMannequin?.render_angle45_path
+          : workingMannequin?.render_side_path
+    )
+  ).length
 
-  const assembledBridgePrompt = [
-    `Create a photorealistic, full-body studio virtual mannequin (${selectedAngle.toUpperCase()} view) preserving 100% of the subject's exact facial identity, hair, skin tone, and body proportions from the 5 attached reference photos.`,
+  const hasFrontRender = Boolean(workingMannequin?.render_front_path)
+  const isBusy = Boolean(generatingStatus) || isUploadingRender
+
+  const fallbackPrompt = [
+    `Create a photorealistic, full-body studio virtual mannequin (${selectedAngle.toUpperCase()} view) preserving 100% of the subject's exact facial identity, hair, beard, skin tone, and body proportions from the 5 attached reference photos.`,
     `Subject Calibration: ${gender === 'female' ? 'Female' : 'Male'} silhouette, ${sizingSystem} sizing (Top ${sizes.tops}, Bottom ${sizes.bottoms}, Shoes ${sizes.shoes}), ${profile?.preferred_fit || 'Regular'} fit.`,
     `Starter Studio Outfit: Clean stone-ivory fitted crew tee (#EAE6DF), tailored charcoal straight trousers (#2C3038), minimal dark-espresso leather sneakers (#242220).`,
     `Framing & Lighting: Seamless warm light-stone cyclorama studio backdrop (#E2E1DF), soft diffused editorial studio lighting, full head-to-shoe portrait framing (4:5 aspect) with generous headroom and floor margin—NEVER crop the top of the head or the shoes.`,
   ].join('\n\n')
 
+  const displayedPrompt = serverPrompt || fallbackPrompt
+
+  const runAiGenerationForAngles = async (angles: MannequinRenderAngleKey[]) => {
+    if (uploadedRefCount === 0) {
+      setErrorMessage(
+        'Upload your reference photos in Step 1 first so Gemini can lock your real likeness.'
+      )
+      return
+    }
+
+    setErrorMessage(null)
+    setBridgeNotice(null)
+
+    try {
+      for (let i = 0; i < angles.length; i++) {
+        const angle = angles[i]
+        const label =
+          angle === 'front'
+            ? 'Front (0°)'
+            : angle === 'angle45'
+              ? '3/4 Angle (45°)'
+              : 'Side Profile (90°)'
+        setSelectedAngle(angle)
+        setGeneratingStatus(
+          `Rendering ${label} with Gemini AI (${i + 1}/${angles.length})...`
+        )
+
+        const result = await generateAiMannequinAngle(angle)
+
+        if (result.status === 'manual_bridge') {
+          setBridgeNotice(
+            result.reason ||
+              'GEMINI_API_KEY is not configured in Supabase Edge Function Secrets yet.'
+          )
+          if (result.prompt) setServerPrompt(result.prompt)
+          setShowBridgePanel(true)
+          break
+        }
+
+        if (result.model) {
+          setLastRenderedModel(result.model)
+        }
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'AI mannequin generation failed.'
+      )
+    } finally {
+      setGeneratingStatus(null)
+    }
+  }
+
   const handleCopyPrompt = async () => {
     try {
-      await navigator.clipboard.writeText(assembledBridgePrompt)
+      await navigator.clipboard.writeText(displayedPrompt)
       setCopiedPrompt(true)
       setTimeout(() => setCopiedPrompt(false), 2200)
     } catch {
@@ -173,6 +242,7 @@ export function OnboardingMannequinPage() {
         angleKey: selectedAngle,
         fileOrBlob: file,
       })
+      setBridgeNotice(null)
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Failed to upload studio mannequin render.'
@@ -199,7 +269,7 @@ export function OnboardingMannequinPage() {
       <OnboardingHeader
         currentStep={3}
         title="Virtual Mannequin Review & Approval Gate"
-        subtitle="Inspect your versioned mannequin proportions across Front, 45°, and Side angles on the seamless studio cyclorama before locking Mannequin v1 as your permanent try-on anchor."
+        subtitle="Generate your photorealistic, identity-locked mannequin from your 5 reference photos across Front, 45°, and Side views before approving Mannequin v1."
       />
 
       {errorMessage && (
@@ -212,20 +282,49 @@ export function OnboardingMannequinPage() {
         </div>
       )}
 
+      {bridgeNotice && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-[10px] border border-bronze/40 bg-bronze-tint p-4 text-sm text-ink"
+        >
+          <KeyRound className="mt-0.5 h-4 w-4 shrink-0 stroke-[1.75] text-ink" />
+          <div className="space-y-1">
+            <p className="font-semibold">
+              Live Gemini AI Rendering Needs Your Server-Side `GEMINI_API_KEY` Secret
+            </p>
+            <p className="text-xs leading-relaxed text-secondary">
+              {bridgeNotice} Add <code>GEMINI_API_KEY</code> in Supabase Edge Function Secrets (zero keys are ever exposed to the browser), then click{' '}
+              <strong className="text-ink">Generate AI Mannequin</strong> again—or use the $0 Manual Studio Bridge below.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Signature 58% / 42% Editorial Review Frame */}
       <section className="overflow-hidden rounded-[12px] border border-hairline bg-surface shadow-[var(--shadow-card)]">
         <div className="grid grid-cols-1 lg:grid-cols-[58%_42%]">
           {/* LEFT ~58%: Seamless Studio Cyclorama (#E2E1DF light / #201F1D dark) */}
           <div className="flex flex-col justify-between border-b border-hairline bg-cyclorama p-5 sm:p-7 lg:border-r lg:border-b-0">
-            {/* Top Bar: Identity Anchor Badge + 3-Angle Switcher */}
+            {/* Top Bar: Identity Render Status + 3-Angle Switcher */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <Badge variant="verified">
-                <Lock className="h-3 w-3 stroke-[1.75]" />
-                <span>
-                  Mannequin v{mannequinVersion} ·{' '}
-                  {activeRenderUrl ? 'Studio Render Loaded' : 'Calibrated Studio Anchor'}
-                </span>
-              </Badge>
+              {generatingStatus ? (
+                <Badge variant="ai">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <span>Render Pending</span>
+                </Badge>
+              ) : activeRenderUrl ? (
+                <Badge variant="verified">
+                  <Lock className="h-3 w-3 stroke-[1.75]" />
+                  <span>
+                    Mannequin v{mannequinVersion} ·{' '}
+                    {lastRenderedModel ? `Rendered (${lastRenderedModel})` : 'AI Render Ready'}
+                  </span>
+                </Badge>
+              ) : (
+                <Badge variant="neutral">
+                  <span>Mannequin v{mannequinVersion} · Awaiting AI Render</span>
+                </Badge>
+              )}
 
               <div
                 role="tablist"
@@ -234,6 +333,7 @@ export function OnboardingMannequinPage() {
               >
                 {ANGLE_TABS.map((tab) => {
                   const active = selectedAngle === tab.key
+                  const hasRender = Boolean(getAngleRenderUrl(tab.key))
                   return (
                     <button
                       key={tab.key}
@@ -241,13 +341,20 @@ export function OnboardingMannequinPage() {
                       role="tab"
                       aria-selected={active}
                       onClick={() => setSelectedAngle(tab.key)}
-                      className={`rounded-full px-3 py-1 font-medium transition-studio ${
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium transition-studio ${
                         active
                           ? 'bg-ink text-on-ink'
                           : 'text-secondary hover:text-ink'
                       }`}
                     >
-                      {tab.label}
+                      <span>{tab.label}</span>
+                      {hasRender && (
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            active ? 'bg-sage' : 'bg-sage'
+                          }`}
+                        />
+                      )}
                     </button>
                   )
                 })}
@@ -255,52 +362,111 @@ export function OnboardingMannequinPage() {
             </div>
 
             {/* Full-Body Uncropped Mannequin Stage */}
-            <div className="my-6 flex min-h-[420px] items-center justify-center py-2 sm:min-h-[470px]">
-              {isUploadingRender ? (
-                <div className="flex flex-col items-center gap-2.5">
-                  <Loader2 className="h-6 w-6 animate-spin text-bronze" />
-                  <span className="text-xs font-medium text-secondary">
-                    Encoding &amp; storing private WebP render...
-                  </span>
+            <div className="my-6 flex min-h-[430px] items-center justify-center py-2 sm:min-h-[490px]">
+              {isBusy ? (
+                <div className="flex w-full max-w-sm flex-col items-center gap-4 rounded-[12px] border border-hairline bg-surface/80 p-8 text-center backdrop-blur-xs">
+                  <div className="h-48 w-32 animate-pulse rounded-[10px] border border-hairline bg-studio-well" />
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-center gap-2 text-sm font-semibold text-ink">
+                      <Loader2 className="h-4 w-4 animate-spin text-bronze" />
+                      <span>
+                        {generatingStatus || 'Encoding & storing studio render...'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-secondary">
+                      Sending your {uploadedRefCount} private reference angles to{' '}
+                      <code>ai-render-studio</code> (typically 10–20s per angle).
+                    </p>
+                  </div>
                 </div>
               ) : activeRenderUrl ? (
                 <img
                   src={activeRenderUrl}
                   alt={`${ownerName} Mannequin v${mannequinVersion} (${selectedAngle})`}
-                  className="max-h-[460px] w-auto object-contain select-none"
+                  className="max-h-[480px] w-full object-contain select-none"
                 />
               ) : (
-                <StudioMannequinFigure
-                  gender={gender}
-                  angle={selectedAngle}
-                  outerwearHex="#EAE6DF"
-                  topHex="#EAE6DF"
-                  bottomHex="#2C3038"
-                  shoeHex="#242220"
-                  className="h-[420px] w-auto text-ink sm:h-[450px]"
-                />
+                <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-[12px] border border-dashed border-hairline bg-surface/75 p-7 text-center backdrop-blur-xs">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-bronze-tint text-ink">
+                    <Sparkles className="h-5 w-5 stroke-[1.6]" />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h3 className="font-editorial text-[26px] leading-tight text-ink">
+                      Ready to Render Your Real AI Mannequin
+                    </h3>
+                    <p className="text-xs leading-relaxed text-secondary">
+                      ATELIER will send your{' '}
+                      <strong className="tabular-nums text-ink">
+                        {uploadedRefCount} / 5
+                      </strong>{' '}
+                      private reference photographs to{' '}
+                      <code>gemini-nano-banana-3</code> via Supabase Edge Functions to render an uncropped photorealistic{' '}
+                      <strong className="text-ink">
+                        {ANGLE_TABS.find((t) => t.key === selectedAngle)?.label}
+                      </strong>{' '}
+                      studio portrait on <code>#E2E1DF</code>.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    <Button
+                      type="button"
+                      variant="ai"
+                      size="lg"
+                      disabled={isBusy || uploadedRefCount === 0}
+                      onClick={() =>
+                        void runAiGenerationForAngles(['front', 'angle45', 'side'])
+                      }
+                    >
+                      <Sparkles className="h-4 w-4 stroke-[1.75]" />
+                      <span>Generate All 3 AI Angles</span>
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="lg"
+                      disabled={isBusy || uploadedRefCount === 0}
+                      onClick={() => void runAiGenerationForAngles([selectedAngle])}
+                    >
+                      <span>Render {selectedAngle === 'front' ? 'Front' : selectedAngle === 'angle45' ? '45°' : 'Side'} Only</span>
+                    </Button>
+                  </div>
+                </div>
               )}
             </div>
 
-            {/* Cyclorama Bottom Bar: Manual Studio Bridge ($0 Dev Mode) Trigger */}
+            {/* Cyclorama Bottom Bar: Regenerate + $0 Manual Studio Bridge */}
             <div className="space-y-3 border-t border-hairline/70 pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-secondary">
-                  Uncropped 4:5 cyclorama · Head &amp; shoes preserved
+                <span className="tabular-nums text-xs text-secondary">
+                  {renderedAnglesCount} / 3 angles rendered · Uncropped 4:5 cyclorama
                 </span>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {activeRenderUrl && (
+                    <Button
+                      type="button"
+                      variant="ai"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() => void runAiGenerationForAngles([selectedAngle])}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 stroke-[1.75]" />
+                      <span>Regenerate Angle with AI</span>
+                    </Button>
+                  )}
+
                   <Button
                     type="button"
-                    variant="ai"
+                    variant="secondary"
                     size="sm"
                     onClick={() => setShowBridgePanel((prev) => !prev)}
                   >
-                    <Sparkles className="h-3.5 w-3.5 stroke-[1.75]" />
+                    <Upload className="h-3.5 w-3.5 stroke-[1.6]" />
                     <span>
-                      {showBridgePanel
-                        ? 'Hide Studio Render Bridge'
-                        : 'Studio Render Bridge ($0 / Upload)'}
+                      {showBridgePanel ? 'Hide $0 Bridge' : '$0 Manual Bridge / Upload'}
                     </span>
                   </Button>
                 </div>
@@ -310,18 +476,18 @@ export function OnboardingMannequinPage() {
                 <div className="space-y-3 rounded-[10px] border border-hairline bg-surface p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-ink">
-                      Manual Studio Bridge (`RENDER_PROVIDER=manual_bridge`)
+                      $0 Manual Studio Bridge (`RENDER_PROVIDER=manual_bridge`)
                     </p>
-                    <Badge variant="neutral">$0 Gemini App Workflow</Badge>
+                    <Badge variant="neutral">Optional Free Workflow</Badge>
                   </div>
 
                   <p className="text-xs leading-relaxed text-secondary">
-                    Copy the calibrated studio prompt below, paste it with your 5 reference photos into the Gemini app (or upload an existing studio render), and store the resulting PNG/WebP directly in your private <code>mannequin-renders</code> bucket for the{' '}
-                    <strong className="text-ink">{selectedAngle}</strong> angle.
+                    Prefer testing at $0 without API billing? Copy the studio prompt below, paste it with your 5 photos into the Gemini app, and upload the PNG directly into your private <code>mannequin-renders</code> bucket for{' '}
+                    <strong className="text-ink">{selectedAngle}</strong>.
                   </p>
 
                   <pre className="max-h-28 overflow-y-auto rounded-[8px] border border-hairline bg-canvas p-2.5 text-[11px] leading-relaxed whitespace-pre-wrap text-secondary">
-                    {assembledBridgePrompt}
+                    {displayedPrompt}
                   </pre>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -476,23 +642,49 @@ export function OnboardingMannequinPage() {
 
             {/* Approval Gate CTAs & "This doesn't look like me" Escape Hatch */}
             <div className="mt-6 space-y-3 border-t border-hairline pt-5">
-              <Button
-                type="button"
-                variant="primary"
-                size="lg"
-                disabled={isApprovingMannequin}
-                onClick={() => void handleApproveAndEnter()}
-                className="w-full"
-              >
-                {isApprovingMannequin ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="h-4 w-4 stroke-[1.75]" />
-                )}
-                <span>
-                  Approve Mannequin (v{mannequinVersion}) &amp; Enter Studio
-                </span>
-              </Button>
+              {!hasFrontRender ? (
+                <Button
+                  type="button"
+                  variant="ai"
+                  size="lg"
+                  disabled={isBusy || uploadedRefCount === 0}
+                  onClick={() =>
+                    void runAiGenerationForAngles(['front', 'angle45', 'side'])
+                  }
+                  className="w-full"
+                >
+                  {isBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-4 w-4 stroke-[1.75]" />
+                  )}
+                  <span>Generate AI Mannequin (v{mannequinVersion})</span>
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="lg"
+                  disabled={isApprovingMannequin || isBusy}
+                  onClick={() => void handleApproveAndEnter()}
+                  className="w-full"
+                >
+                  {isApprovingMannequin ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4 stroke-[1.75]" />
+                  )}
+                  <span>
+                    Approve Mannequin (v{mannequinVersion}) &amp; Enter Studio
+                  </span>
+                </Button>
+              )}
+
+              {!hasFrontRender && (
+                <p className="text-center text-[11px] text-caption">
+                  Generate your AI mannequin (or upload a studio render via the $0 bridge) before locking v{mannequinVersion}.
+                </p>
+              )}
 
               <button
                 type="button"

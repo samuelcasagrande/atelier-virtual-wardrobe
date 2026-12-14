@@ -21,6 +21,17 @@ export type ReferencePhotoSlotKey =
 
 export type MannequinRenderAngleKey = 'front' | 'angle45' | 'side'
 
+export interface AiMannequinRenderResult {
+  status: 'rendered' | 'manual_bridge'
+  provider: 'gemini' | 'manual_bridge'
+  angle: MannequinRenderAngleKey
+  model?: string
+  storage_path?: string
+  signed_url?: string | null
+  prompt?: string
+  reason?: string
+}
+
 const REF_COLUMN_MAP: Record<
   ReferencePhotoSlotKey,
   | 'ref_full_front_path'
@@ -280,6 +291,57 @@ export function useMannequinStudio() {
     },
   })
 
+  const generateAiAngleMutation = useMutation({
+    mutationFn: async (
+      angleKey: MannequinRenderAngleKey
+    ): Promise<AiMannequinRenderResult> => {
+      if (!user) throw new Error('Not authenticated.')
+      const target = workingMannequin ?? (await ensureDraftMannequin())
+
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+
+      if (!session?.access_token) {
+        throw new Error('Your session expired. Please sign in again.')
+      }
+
+      const { data, error } = await supabase.functions.invoke<
+        AiMannequinRenderResult & { error?: string }
+      >('ai-render-studio', {
+        body: {
+          action: 'generate_mannequin',
+          mannequin_id: target.id,
+          angle: angleKey,
+        },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      })
+
+      if (error) {
+        throw new Error(error.message || 'AI render studio request failed.')
+      }
+      if (!data) {
+        throw new Error('Empty response from AI render studio.')
+      }
+      if (data.error) {
+        throw new Error(data.error)
+      }
+
+      return data
+    },
+    onSuccess: async (result) => {
+      if (result.status === 'rendered') {
+        setUrlNonce(Date.now())
+        await queryClient.invalidateQueries({ queryKey: ['mannequins', user?.id] })
+        await queryClient.invalidateQueries({
+          queryKey: ['private-signed-urls', 'mannequin-renders'],
+        })
+      }
+    },
+  })
+
   const approveMannequinMutation = useMutation({
     mutationFn: async (mannequinId?: string): Promise<MannequinRow> => {
       if (!user) throw new Error('Not authenticated.')
@@ -346,6 +408,8 @@ export function useMannequinStudio() {
     isDeletingAllReferences: deleteAllReferencesMutation.isPending,
     uploadRenderAngle: uploadRenderAngleMutation.mutateAsync,
     isUploadingRender: uploadRenderAngleMutation.isPending,
+    generateAiMannequinAngle: generateAiAngleMutation.mutateAsync,
+    isGeneratingAiAngle: generateAiAngleMutation.isPending,
     approveMannequin: approveMannequinMutation.mutateAsync,
     isApprovingMannequin: approveMannequinMutation.isPending,
   }
