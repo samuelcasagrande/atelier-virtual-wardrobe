@@ -1,0 +1,212 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   ATELIER — Design System & Visual Tokens
+   Warm Alabaster Studio (Light Default) & Obsidian Night (Dark Toggle)
+   ============================================================================ */
+
+:root,
+[data-theme="alabaster"] {
+  color-scheme: light;
+
+  /* Surfaces & Studio Cyclorama */
+  --bg-canvas: #FAF9F7;
+  --bg-surface: #FFFFFF;
+  --bg-studio-well: #ECEBE8;
+  --bg-studio-cyclorama: #E2E1DF;
+
+  /* Structural Hairlines */
+  --border-hairline: #E6E3DD;
+  --border-subtle: #ECEAE5;
+
+  /* Typography & Iconography */
+  --text-primary: #141413;
+  --text-on-primary: #FAF9F7;
+  --text-secondary: #5E5B55;
+  --text-caption: #76726B; /* WCAG AA 4.55:1 on Alabaster — never use #95918A for text */
+  --icon-muted: #95918A;
+
+  /* Semantic Accents (Strict Usage Rules) */
+  --accent-ai: #9B7B56; /* Editorial Bronze — STRICTLY for AI actions & focus rings */
+  --accent-ai-hover: #8B6D4A;
+  --accent-ai-tint: rgba(155, 123, 86, 0.11);
+  --text-on-ai: #141413;
+
+  --accent-verified: #3D6B59; /* Soft Sage — STRICTLY for Identity Locked / In Wardrobe / Clean */
+  --accent-verified-tint: rgba(61, 107, 89, 0.10);
+  --text-on-verified: #FFFFFF;
+
+  --accent-error: #9E2A2B; /* Identity/color drift flags & destructive actions */
+  --accent-error-tint: rgba(158, 42, 43, 0.09);
+
+  /* Elevation & Radii */
+  --shadow-card: 0 1px 2px rgba(20, 20, 19, 0.04), 0 8px 24px rgba(20, 20, 19, 0.03);
+  --radius-card: 12px;
+  --radius-input: 8px;
+  --radius-pill: 9999px;
+
+  /* Motion */
+  --ease-state: cubic-bezier(0.2, 0, 0.38, 0.9);
+  --ease-panel: cubic-bezier(0.2, 0, 0, 1);
+  --duration-state: 120ms;
+  --duration-panel: 220ms;
+}
+
+[data-theme="obsidian"] {
+  color-scheme: dark;
+
+  /* Surfaces & Studio Cyclorama */
+  --bg-canvas: #141413;
+  --bg-surface: #1B1A18;
+  --bg-studio-well: #201F1D;
+  --bg-studio-cyclorama: #201F1D;
+
+  /* Structural Hairlines */
+  --border-hairline: #2C2B28;
+  --border-subtle: #2C2B28;
+
+  /* Typography & Iconography */
+  --text-primary: #F2F0EC;
+  --text-on-primary: #141413;
+  --text-secondary: #C9C4BA;
+  --text-caption: #95918A;
+  --icon-muted: #76726B;
+
+  /* Semantic Accents (Lifted for Dark Surfaces) */
+  --accent-ai: #C8A87E; /* Lifted Editorial Bronze — #141413 text */
+  --accent-ai-hover: #D4B790;
+  --accent-ai-tint: rgba(200, 168, 126, 0.14);
+  --text-on-ai: #141413;
+
+  --accent-verified: #7FB69E; /* Lifted Soft Sage — #141413 text */
+  --accent-verified-tint: rgba(127, 182, 158, 0.14);
+  --text-on-verified: #141413;
+
+  --accent-error: #E06D6E;
+  --accent-error-tint: rgba(224, 109, 110, 0.14);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+@theme inline {
+  --font-serif: "Instrument Serif", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-studio-well: var(--bg-studio-well);
+  --color-cyclorama: var(--bg-studio-cyclorama);
+  --color-hairline: var(--border-hairline);
+  --color-hairline-subtle: var(--border-subtle);
+
+  --color-ink: var(--text-primary);
+  --color-on-ink: var(--text-on-primary);
+  --color-secondary: var(--text-secondary);
+  --color-caption: var(--text-caption);
+  --color-icon-muted: var(--icon-muted);
+
+  --color-bronze: var(--accent-ai);
+  --color-bronze-hover: var(--accent-ai-hover);
+  --color-bronze-tint: var(--accent-ai-tint);
+  --color-on-bronze: var(--text-on-ai);
+
+  --color-sage: var(--accent-verified);
+  --color-sage-tint: var(--accent-verified-tint);
+  --color-on-sage: var(--text-on-verified);
+
+  --color-drift: var(--accent-error);
+  --color-drift-tint: var(--accent-error-tint);
+
+  --radius-card: 12px;
+  --radius-input: 8px;
+  --radius-pill: 9999px;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    transition: background-color 120ms ease-out, color 120ms ease-out;
+  }
+
+  /* Strict Editorial Bronze visible focus ring on keyboard navigation */
+  *:focus-visible {
+    outline: 2px solid var(--accent-ai);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}
+
+/* Editorial Typography & Tabular Numerals Helpers */
+.font-editorial {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.tabular-nums,
+[data-tabular="true"] {
+  font-variant-numeric: tabular-nums;
+}
+
+.outfit-card-owner-title {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.garment-micro-label {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.transition-studio {
+  transition-property: color, background-color, border-color, opacity, box-shadow, transform;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+}
+
+.transition-panel {
+  transition-property: transform, opacity;
+  transition-duration: 220ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Safe area helper for fixed mobile 5-tab bottom bar */
+.pb-safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,23 @@
+project_id = "atelier-virtual-wardrobe"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 17
+
+[auth]
+enabled = true
+site_url = "https://samuelcasagrande.github.io/atelier-virtual-wardrobe/"
+additional_redirect_urls = [
+  "http://localhost:5173",
+  "http://localhost:5173/",
+  "https://samuelcasagrande.github.io/atelier-virtual-wardrobe/**"
+]
+jwt_expiry = 3600
+enable_signup = true
