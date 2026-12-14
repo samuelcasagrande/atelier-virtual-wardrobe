@@ -7,6 +7,8 @@ import { OnboardingPhotosPage } from '@/features/onboarding/OnboardingPhotosPage
 import { OnboardingStylePage } from '@/features/onboarding/OnboardingStylePage'
 import { OnboardingMannequinPage } from '@/features/onboarding/OnboardingMannequinPage'
 import { HomeDashboardPage } from '@/features/dashboard/HomeDashboardPage'
+import { TryOnPage } from '@/features/try-on/TryOnPage'
+import { OutfitDetailPage } from '@/features/try-on/OutfitDetailPage'
 import { WardrobePage } from '@/features/wardrobe/WardrobePage'
 import { WardrobeItemFormPage } from '@/features/wardrobe/WardrobeItemFormPage'
 import { PhaseRoutePreview } from '@/features/shared/PhaseRoutePreview'
@@ -70,40 +72,10 @@ export function AppRouter() {
             <Route path="/" element={<HomeDashboardPage />} />
 
             {/* Screen 6: Instant Virtual Try-On Composer */}
-            <Route
-              path="/try-on"
-              element={
-                <PhaseRoutePreview
-                  phaseLabel="Phase 4 — Virtual Try-On & Share Engine"
-                  eyebrow="Virtual Try-On Studio"
-                  title="Instant Store URL + Owned Wardrobe Try-On"
-                  description="Combine 1 to 5 online store product URLs with owned garments from your clean closet and render them live onto your identity-locked Editorial Outfit Card."
-                  highlights={[
-                    '42% 5-slot composer (Paste URL | My Wardrobe | Auto-Fill) + 58% live Editorial Outfit Card',
-                    'Pix vs. Card vs. Installments R$ tabular pricing & HTTP 403 screenshot paste fallback',
-                    'Pluggable Edge Function pipeline (manual_bridge $0 dev mode + gemini-nano-banana-3)',
-                  ]}
-                />
-              }
-            />
+            <Route path="/try-on" element={<TryOnPage />} />
 
             {/* Screen 7: Editorial Outfit Card Detail */}
-            <Route
-              path="/outfit/:id"
-              element={
-                <PhaseRoutePreview
-                  phaseLabel="Phase 4 — Virtual Try-On & Share Engine"
-                  eyebrow="Outfit Inspector & Export"
-                  title="Editorial Outfit Card Detail & Truth Slider"
-                  description="Inspect piece provenance, verify Color-Truth swatch pairs, compare before/after renders, and export crisp 4:5 Editorial, 9:16 Story, or Spec Sheet PNGs."
-                  highlights={[
-                    'Color-Truth Swatch Pair + Identity Locked provenance strip',
-                    '"I bought it" 1-tap promotion from Wishlist shelf to Owned Wardrobe',
-                    'Copy Image to clipboard (WhatsApp Web / DMs) + native mobile Web Share API',
-                  ]}
-                />
-              }
-            />
+            <Route path="/outfit/:id" element={<OutfitDetailPage />} />
 
             {/* Screen 8: Digital Wardrobe */}
             <Route path="/wardrobe" element={<WardrobePage />} />
