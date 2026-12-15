@@ -17,6 +17,7 @@ import type {
   OutfitRow,
   OutfitSourceType,
   SlotSourceType,
+  WearLogRow,
   WishlistItemRow,
 } from '@/types/database'
 
@@ -71,6 +72,13 @@ type WishlistInsert = Omit<
   Database['public']['Tables']['wishlist_items']['Insert'],
   'user_id'
 >
+type WishlistUpdate = Database['public']['Tables']['wishlist_items']['Update']
+export type WearFeedbackChip =
+  | 'just_right'
+  | 'too_warm'
+  | 'too_cold'
+  | 'too_formal'
+  | 'too_casual'
 
 async function getAccessToken(): Promise<string> {
   const {
@@ -124,8 +132,26 @@ export function useOutfitsAndWishlist() {
     },
   })
 
+  const wearLogsQuery = useQuery({
+    queryKey: ['wear-logs', user?.id],
+    enabled: Boolean(user?.id),
+    queryFn: async (): Promise<WearLogRow[]> => {
+      if (!user) return []
+      const { data, error } = await supabase
+        .from('wear_logs')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('worn_date', { ascending: false })
+        .order('created_at', { ascending: false })
+
+      if (error) throw new Error(error.message)
+      return data ?? []
+    },
+  })
+
   const outfits = outfitsQuery.data ?? []
   const wishlistItems = wishlistQuery.data ?? []
+  const wearLogs = wearLogsQuery.data ?? []
 
   const outfitRenderPaths = outfits.flatMap((o) => [
     o.render_front_path,
@@ -305,6 +331,112 @@ export function useOutfitsAndWishlist() {
     },
   })
 
+  const updateWishlistMutation = useMutation({
+    mutationFn: async ({
+      id,
+      patch,
+    }: {
+      id: string
+      patch: WishlistUpdate
+    }): Promise<WishlistItemRow> => {
+      if (!user) throw new Error('Not authenticated.')
+      const { data, error } = await supabase
+        .from('wishlist_items')
+        .update(patch)
+        .eq('id', id)
+        .eq('user_id', user.id)
+        .select('*')
+        .single()
+
+      if (error || !data) {
+        throw new Error(error?.message || 'Could not update wishlist item.')
+      }
+      return data
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['wishlist-items', user?.id] })
+    },
+  })
+
+  const deleteWishlistMutation = useMutation({
+    mutationFn: async (item: WishlistItemRow): Promise<void> => {
+      if (!user) throw new Error('Not authenticated.')
+      if (!item.converted_wardrobe_item_id) {
+        await removePrivateObjects('wardrobe-items', [
+          item.product_image_path,
+          item.flatlay_image_path,
+        ])
+      }
+      const { error } = await supabase
+        .from('wishlist_items')
+        .delete()
+        .eq('id', item.id)
+        .eq('user_id', user.id)
+
+      if (error) throw new Error(error.message)
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['wishlist-items', user?.id] })
+    },
+  })
+
+  const saveQuickOutfitComboMutation = useMutation({
+    mutationFn: async (params: {
+      mannequinId: string | null
+      mannequinVersion: number
+      title: string
+      occasion: string
+      reasonLine?: string | null
+      sourceType: OutfitSourceType
+      slots: TryOnSlotPayload[]
+    }): Promise<OutfitWithItems> => {
+      if (!user) throw new Error('Not authenticated.')
+      const outfitId = crypto.randomUUID()
+      const { data: outfitRow, error: outfitErr } = await supabase
+        .from('outfits')
+        .insert({
+          id: outfitId,
+          user_id: user.id,
+          mannequin_id: params.mannequinId,
+          mannequin_version: params.mannequinVersion,
+          title: params.title,
+          source_type: params.sourceType,
+          occasion: params.occasion,
+          reason_line: params.reasonLine ?? null,
+          render_front_path: null,
+          qa_status: 'verified',
+          is_saved: true,
+          is_favorite: false,
+        })
+        .select('*')
+        .single()
+
+      if (outfitErr || !outfitRow) {
+        throw new Error(outfitErr?.message || 'Could not save outfit combo.')
+      }
+
+      const { data: insertedItems } = await supabase
+        .from('outfit_items')
+        .insert(
+          params.slots.map((s, idx) => ({
+            outfit_id: outfitId,
+            slot: s.slot,
+            slot_source: s.slot_source,
+            wardrobe_item_id: s.wardrobe_item_id ?? null,
+            wishlist_item_id: s.wishlist_item_id ?? null,
+            display_label: s.display_label.toUpperCase(),
+            sort_order: idx,
+          }))
+        )
+        .select('*')
+
+      return { ...outfitRow, outfit_items: insertedItems ?? [] }
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['outfits', user?.id] })
+    },
+  })
+
   const updateOutfitFlagsMutation = useMutation({
     mutationFn: async ({
       id,
@@ -350,7 +482,7 @@ export function useOutfitsAndWishlist() {
   const logOutfitWearMutation = useMutation({
     mutationFn: async (params: {
       outfit: OutfitWithItems
-      feedbackChip?: 'just_right' | 'too_warm' | 'too_cold' | 'too_formal' | 'too_casual'
+      feedbackChip?: WearFeedbackChip
     }) => {
       if (!user) throw new Error('Not authenticated.')
       const { error } = await supabase.from('wear_logs').insert({
@@ -372,13 +504,18 @@ export function useOutfitsAndWishlist() {
     outfitSignedUrls,
     wishlistItems,
     isLoadingWishlist: wishlistQuery.isLoading,
+    wearLogs,
     urlNonce,
     createWishlistItem: createWishlistMutation.mutateAsync,
+    updateWishlistItem: updateWishlistMutation.mutateAsync,
+    deleteWishlistItem: deleteWishlistMutation.mutateAsync,
     promoteWishlistToWardrobe: promoteWishlistMutation.mutateAsync,
     isPromotingWishlist: promoteWishlistMutation.isPending,
     generateVirtualTryOn: generateTryOnMutation.mutateAsync,
     isGeneratingTryOn: generateTryOnMutation.isPending,
     saveManualBridgeOutfit: saveManualBridgeOutfitMutation.mutateAsync,
+    saveQuickOutfitCombo: saveQuickOutfitComboMutation.mutateAsync,
+    isSavingQuickCombo: saveQuickOutfitComboMutation.isPending,
     updateOutfitFlags: updateOutfitFlagsMutation.mutateAsync,
     deleteOutfit: deleteOutfitMutation.mutateAsync,
     logOutfitWear: logOutfitWearMutation.mutateAsync,
