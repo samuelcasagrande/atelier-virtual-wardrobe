@@ -123,20 +123,22 @@ function buildTryOnPrompt(params: {
   occasion?: string;
 }): string {
   const garmentLines = params.slots.map((s, idx) => {
-    const colorSpec = s.dominant_hex
-      ? ` — EXACT COLOR: ${s.color_name ? `${s.color_name} ` : ""}${s.dominant_hex}`
+    const hasExplicitHex = Boolean(s.dominant_hex && /^#[0-9a-fA-F]{6}$/.test(s.dominant_hex));
+    const colorSpec = hasExplicitHex
+      ? ` — TARGET COLOR: ${s.color_name ? `${s.color_name} ` : ""}${s.dominant_hex}`
       : s.color_name
-        ? ` — COLOR: ${s.color_name}`
-        : "";
+        ? ` — COLOR VARIANT: ${s.color_name}`
+        : " — Match the EXACT color, brightness, and pattern shown in the attached garment image";
     return `${idx + 1}. [${s.slot.toUpperCase()}] ${s.name}${s.brand ? ` (${s.brand})` : ""}${colorSpec}`;
   });
 
   return [
     "You are ATELIER Studio's identity-locked virtual try-on renderer.",
     "IDENTITY LOCK (STRICTLY NON-NEGOTIABLE): The FIRST attached image is the user's APPROVED IDENTITY-LOCKED MANNEQUIN. Preserve 100% of this exact person's face, eyes, nose, beard/hair, skin tone, height, build, hands, standing pose, and camera distance. Do NOT alter their facial identity, body shape, or studio backdrop.",
-    "WARDROBE REPLACEMENT TASK: Dress this exact mannequin in ONLY the selected clothing garments specified and shown in the subsequent reference images below, replacing their starter clothing with realistic fabric drape, accurate layering, and true-to-life fit:",
+    "STRICT VISUAL & COLOR FIDELITY (HIGHEST PRIORITY): Dress this exact mannequin in ONLY the selected garments shown in the subsequent GARMENT SLOT reference photographs. Copy each garment's EXACT base fabric color, brightness, stripe/pattern spacing, collar, hem length, and texture directly from its reference photograph! For example, if a shirt photo shows an off-white/white base with thin dark navy stripes, render a crisp white/off-white shirt with thin dark navy stripes (never muddy grey); if shorts are deep jet black, render deep jet black (never faded grey).",
+    "GARMENTS TO WEAR:",
     garmentLines.join("\n"),
-    `FIT & STYLING CALIBRATION: ${params.preferredFit} fit${params.occasion ? `, styled cleanly for ${params.occasion}` : ""}. Respect exact garment hex colors and textures from each garment reference without shifting hue or saturation.`,
+    `FIT & STYLING CALIBRATION: ${params.preferredFit} fit${params.occasion ? `, styled cleanly for ${params.occasion}` : ""}.`,
     "STUDIO FRAMING (NON-NEGOTIABLE): Maintain the EXACT seamless warm light-stone cyclorama studio backdrop (#E2E1DF) with soft architectural studio lighting and natural shoe contact shadows. Full head-to-shoe vertical 4:5 portrait framing — NEVER crop the top of the head or the shoes. Single clean editorial photograph, no text, no split screen, no watermarks.",
   ].join("\n\n");
 }

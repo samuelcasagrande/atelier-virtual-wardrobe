@@ -83,7 +83,7 @@ function emptyUrlDraft(initialUrl = ''): UrlDraftItem {
     brand: '',
     storeName: '',
     colorName: '',
-    dominantHex: '#6E665C',
+    dominantHex: '',
     sizeSelected: '',
     pixPrice: '',
     cardPrice: '',
@@ -237,6 +237,7 @@ export function TryOnPage() {
           : slotKey
 
       if (destinationKey !== slotKey) {
+        if (data.stored_image_path) setWishlistUploadNonce(Date.now())
         setSlots((prev) => ({
           ...prev,
           [slotKey]: { ...prev[slotKey], mode: 'auto', urlDraft: emptyUrlDraft() },
@@ -254,7 +255,8 @@ export function TryOnPage() {
               cardPrice: data.card_price ? String(data.card_price) : '',
               installmentsText: data.installments_text || '',
               variantSku: data.variant_sku || '',
-              externalImageUrl: data.image_url || null,
+              externalImageUrl: data.signed_image_url || data.image_url || null,
+              uploadedStoragePath: data.stored_image_path || null,
             },
           },
         }))
@@ -285,6 +287,7 @@ export function TryOnPage() {
         return
       }
 
+      if (data.stored_image_path) setWishlistUploadNonce(Date.now())
       updateSlot(slotKey, (prev) => ({
         ...prev,
         urlDraft: {
@@ -299,7 +302,10 @@ export function TryOnPage() {
           cardPrice: data.card_price ? String(data.card_price) : prev.urlDraft.cardPrice,
           installmentsText: data.installments_text || prev.urlDraft.installmentsText,
           variantSku: data.variant_sku || prev.urlDraft.variantSku,
-          externalImageUrl: data.image_url || prev.urlDraft.externalImageUrl,
+          externalImageUrl:
+            data.signed_image_url || data.image_url || prev.urlDraft.externalImageUrl,
+          uploadedStoragePath:
+            data.stored_image_path || prev.urlDraft.uploadedStoragePath,
         },
       }))
     } catch (err) {
@@ -510,6 +516,18 @@ export function TryOnPage() {
     if (!targetMannequin?.render_front_path) {
       setErrorMessage(
         'Approve your Mannequin v1 in Onboarding Step 3 first so Virtual Try-On has a locked identity anchor.'
+      )
+      return
+    }
+
+    const missingPhotoUrlSlots = resolvedSlots.filter(
+      (s) => s.mode === 'url' && !s.storagePath && !s.externalImageUrl
+    )
+    if (missingPhotoUrlSlots.length > 0) {
+      setErrorMessage(
+        `Credit Protection: ${missingPhotoUrlSlots
+          .map((s) => s.name)
+          .join(', ')} has no product image yet. Click Photo or press Ctrl+V with a screenshot first so AI matches the exact color and pattern on the first try.`
       )
       return
     }
@@ -820,24 +838,44 @@ export function TryOnPage() {
                         </div>
                       )}
 
-                      {/* Extracted Store / Variant / Pix Price State Chip */}
+                      {/* Extracted Store / Variant / Pix Price State Chip + Verified Photo Thumbnail */}
                       {(d.name || d.uploadedStoragePath || d.blockedData) && (
                         <div className="space-y-2.5 rounded-[8px] border border-hairline bg-canvas/70 p-3">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="truncate text-xs font-semibold text-ink">
-                                {d.name || `Manual ${label} Item`}
-                              </p>
-                              <p className="tabular-nums text-[11px] text-secondary">
-                                {[
-                                  d.storeName || d.brand || 'Online Store',
-                                  d.colorName || null,
-                                  d.pixPrice ? `${formatBrl(Number(d.pixPrice))} Pix` : null,
-                                  d.installmentsText || null,
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </p>
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              {resolved?.imageUrl ? (
+                                <img
+                                  src={resolved.imageUrl}
+                                  alt={d.name || label}
+                                  className="h-12 w-12 shrink-0 rounded-[6px] border border-hairline bg-studio-well object-contain"
+                                />
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => screenshotInputs.current[key]?.click()}
+                                  title="No product image yet — click or Ctrl+V to attach photo before rendering"
+                                  className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-[6px] border border-dashed border-drift/50 bg-drift-tint text-[9px] font-semibold text-drift"
+                                >
+                                  <Upload className="h-3.5 w-3.5" />
+                                  <span>Photo</span>
+                                </button>
+                              )}
+
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold text-ink">
+                                  {d.name || `Manual ${label} Item`}
+                                </p>
+                                <p className="tabular-nums text-[11px] text-secondary">
+                                  {[
+                                    d.storeName || d.brand || 'Online Store',
+                                    d.colorName || null,
+                                    d.pixPrice ? `${formatBrl(Number(d.pixPrice))} Pix` : null,
+                                    d.installmentsText || null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </p>
+                              </div>
                             </div>
 
                             <div className="flex shrink-0 items-center gap-1">
@@ -870,6 +908,15 @@ export function TryOnPage() {
                               </button>
                             </div>
                           </div>
+
+                          {!resolved?.imageUrl && (
+                            <p className="flex items-center gap-1.5 rounded-[6px] bg-drift-tint px-2.5 py-1.5 text-[11px] font-medium text-drift">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                No product image captured yet—press <strong>Ctrl+V</strong> with a screenshot or click <strong>Photo</strong> so AI matches the exact color on the first render.
+                              </span>
+                            </p>
+                          )}
 
                           {/* Inline Variant / Manual Fallback Fields */}
                           {(d.editingVariant || d.blockedData || !d.name) && (

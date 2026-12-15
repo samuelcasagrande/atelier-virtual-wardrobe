@@ -32,15 +32,25 @@ function inferStoreName(hostname: string): string {
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
-function inferCategoryFromText(text: string): "outerwear" | "tops" | "bottoms" | "shoes" | "accessories" {
+function inferCategoryFromText(
+  text: string
+): "outerwear" | "tops" | "bottoms" | "shoes" | "accessories" {
   const t = text.toLowerCase();
-  if (/(jaqueta|casaco|blazer|sobretudo|bomber|parka|trench|cardig|moletom|colete|jacket|coat|overshirt)/.test(t)) {
+  if (
+    /(jaqueta|casaco|blazer|sobretudo|bomber|parka|trench|cardig|moletom|colete|jacket|coat|overshirt)/.test(
+      t
+    )
+  ) {
     return "outerwear";
   }
   if (/(calca|calça|jeans|chino|bermuda|short|saia|trouser|pant|denim|cargo)/.test(t)) {
     return "bottoms";
   }
-  if (/(tenis|tênis|sapato|bota|mocassim|loafer|derby|sandalia|sandália|slip-on|shoe|sneaker|boot)/.test(t)) {
+  if (
+    /(tenis|tênis|sapato|bota|mocassim|loafer|derby|sandalia|sandália|slip-on|shoe|sneaker|boot)/.test(
+      t
+    )
+  ) {
     return "shoes";
   }
   if (/(cinto|relogio|relógio|oculos|óculos|bolsa|mochila|boné|bone|carteira|belt|bag|watch|scarf)/.test(t)) {
@@ -60,17 +70,45 @@ function decodeHtmlEntities(input: string): string {
     .trim();
 }
 
+function normalizeImageUrl(raw: string | null | undefined, origin: string): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const cleaned = decodeHtmlEntities(raw).trim();
+  if (!cleaned || cleaned.startsWith("data:")) return null;
+  if (cleaned.startsWith("//")) return `https:${cleaned}`;
+  if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) return cleaned;
+  try {
+    return new URL(cleaned, origin).toString();
+  } catch {
+    return null;
+  }
+}
+
+function extractImageUrlsFromLdNode(node: unknown, origin: string): string[] {
+  if (!node) return [];
+  if (typeof node === "string") {
+    const n = normalizeImageUrl(node, origin);
+    return n ? [n] : [];
+  }
+  if (Array.isArray(node)) {
+    return node.flatMap((entry) => extractImageUrlsFromLdNode(entry, origin));
+  }
+  if (typeof node === "object") {
+    const obj = node as Record<string, unknown>;
+    const candidate =
+      (typeof obj.url === "string" ? obj.url : null) ||
+      (typeof obj.contentUrl === "string" ? obj.contentUrl : null) ||
+      (typeof obj.image === "string" ? obj.image : null);
+    const n = normalizeImageUrl(candidate, origin);
+    return n ? [n] : [];
+  }
+  return [];
+}
+
 function extractMetaTag(html: string, attrName: string, attrValue: string): string | null {
   const escaped = attrValue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const patterns = [
-    new RegExp(
-      `<meta[^>]+${attrName}=["']${escaped}["'][^>]+content=["']([^"']+)["']`,
-      "i"
-    ),
-    new RegExp(
-      `<meta[^>]+content=["']([^"']+)["'][^>]+${attrName}=["']${escaped}["']`,
-      "i"
-    ),
+    new RegExp(`<meta[^>]+${attrName}=["']${escaped}["'][^>]+content=["']([^"']+)["']`, "i"),
+    new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+${attrName}=["']${escaped}["']`, "i"),
   ];
   for (const regex of patterns) {
     const match = html.match(regex);
@@ -91,8 +129,7 @@ function parseNumericPrice(val: unknown): number | null {
 }
 
 function findJsonLdProduct(html: string): Record<string, unknown> | null {
-  const scriptRegex =
-    /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let match: RegExpExecArray | null;
   while ((match = scriptRegex.exec(html)) !== null) {
     const raw = match[1]?.trim();
@@ -106,35 +143,115 @@ function findJsonLdProduct(html: string): Record<string, unknown> | null {
         const obj = node as Record<string, unknown>;
         const nodeType = obj["@type"];
         const isProduct =
-          nodeType === "Product" ||
-          (Array.isArray(nodeType) && nodeType.includes("Product"));
+          nodeType === "Product" || (Array.isArray(nodeType) && nodeType.includes("Product"));
         if (isProduct) return obj;
-        if (Array.isArray(obj["@graph"])) {
-          queue.push(...obj["@graph"]);
-        }
+        if (Array.isArray(obj["@graph"])) queue.push(...obj["@graph"]);
       }
     } catch {
-      // Ignore malformed JSON-LD blocks
+      // ignore malformed json-ld
     }
   }
   return null;
 }
 
-async function tryVtexCatalogFallback(parsedUrl: URL): Promise<{
-  name?: string;
-  brand?: string;
-  image_url?: string;
-  pix_price?: number | null;
-  card_price?: number | null;
-  installments_text?: string | null;
-  variant_sku?: string | null;
-  variant_color_name?: string | null;
-  in_stock?: boolean;
-} | null> {
-  const pathParts = parsedUrl.pathname.split("/").filter(Boolean);
-  if (pathParts.length < 2 || pathParts[pathParts.length - 1] !== "p") {
-    return null;
+function extractRennerSkuImages(html: string, sku: string | null, origin: string): string[] {
+  const urls: string[] = [];
+  if (sku) {
+    const skuRegex = new RegExp(
+      `(?:https?:)?\\/\\/img\\.lojasrenner\\.com\\.br\\/item\\/${sku}[^"'\\s<>\\\\]+\\.(?:jpg|jpeg|png|webp)(?:\\?[^"'\\s<>\\\\]*)?`,
+      "gi"
+    );
+    const skuMatches = html.match(skuRegex) ?? [];
+    for (const m of skuMatches) {
+      const norm = normalizeImageUrl(m, origin);
+      if (norm) urls.push(norm);
+    }
+    // Renner standard CDN high-res item URLs as deterministic fallback
+    urls.push(`https://img.lojasrenner.com.br/item/${sku}/original/1.jpg`);
+    urls.push(`https://img.lojasrenner.com.br/item/${sku}/large/1.jpg`);
+    urls.push(`https://img.lojasrenner.com.br/item/${sku}/original/3.jpg`);
   }
+
+  const anyRennerRegex =
+    /(?:https?:)?\/\/img\.lojasrenner\.com\.br\/item\/\d+\/(?:original|large|zoom)\/\d+\.(?:jpg|jpeg|png|webp)/gi;
+  const anyMatches = html.match(anyRennerRegex) ?? [];
+  for (const m of anyMatches.slice(0, 6)) {
+    const norm = normalizeImageUrl(m, origin);
+    if (norm) urls.push(norm);
+  }
+
+  return Array.from(new Set(urls));
+}
+
+async function downloadAndStoreProductImage(params: {
+  supabase: ReturnType<typeof createClient>;
+  userId: string;
+  candidateUrls: string[];
+  refererOrigin: string;
+}): Promise<{ stored_image_path: string; signed_image_url: string | null; source_url: string } | null> {
+  const uniqueUrls = Array.from(new Set(params.candidateUrls.filter(Boolean))).slice(0, 8);
+
+  for (const imgUrl of uniqueUrls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(imgUrl, {
+        signal: controller.signal,
+        redirect: "follow",
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          Accept: "image/webp,image/png,image/jpeg,*/*",
+          Referer: `${params.refererOrigin}/`,
+        },
+      });
+      if (!res.ok) continue;
+      const contentType = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (!contentType.startsWith("image/") || contentType.includes("svg")) continue;
+
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.byteLength < 2000 || bytes.byteLength > 8 * 1024 * 1024) continue;
+
+      const ext =
+        contentType === "image/png"
+          ? "png"
+          : contentType === "image/webp"
+            ? "webp"
+            : "jpg";
+      const storagePath = `${params.userId}/wishlist/${crypto.randomUUID()}.${ext}`;
+
+      const { error: uploadErr } = await params.supabase.storage
+        .from("wardrobe-items")
+        .upload(storagePath, bytes, {
+          contentType,
+          cacheControl: "3600",
+          upsert: true,
+        });
+
+      if (uploadErr) continue;
+
+      const { data: signed } = await params.supabase.storage
+        .from("wardrobe-items")
+        .createSignedUrl(storagePath, 3600);
+
+      return {
+        stored_image_path: storagePath,
+        signed_image_url: signed?.signedUrl ?? null,
+        source_url: imgUrl,
+      };
+    } catch {
+      // try next candidate image URL
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}
+
+async function tryVtexCatalogFallback(parsedUrl: URL) {
+  const pathParts = parsedUrl.pathname.split("/").filter(Boolean);
+  if (pathParts.length < 2 || pathParts[pathParts.length - 1] !== "p") return null;
   const slug = pathParts[pathParts.length - 2];
   if (!slug) return null;
 
@@ -162,9 +279,7 @@ async function tryVtexCatalogFallback(parsedUrl: URL): Promise<{
       : [];
     const requestedSku = parsedUrl.searchParams.get("skuId") || parsedUrl.searchParams.get("sku");
     const chosenItem =
-      (requestedSku
-        ? items.find((i) => String(i.itemId) === requestedSku)
-        : null) ?? items[0];
+      (requestedSku ? items.find((i) => String(i.itemId) === requestedSku) : null) ?? items[0];
 
     const images = Array.isArray(chosenItem?.images)
       ? (chosenItem.images as Array<Record<string, unknown>>)
@@ -199,8 +314,9 @@ async function tryVtexCatalogFallback(parsedUrl: URL): Promise<{
     return {
       name: typeof prod.productName === "string" ? prod.productName : undefined,
       brand: typeof prod.brand === "string" ? prod.brand : undefined,
-      image_url:
-        typeof images[0]?.imageUrl === "string" ? images[0].imageUrl : undefined,
+      image_urls: images
+        .map((img) => normalizeImageUrl(String(img.imageUrl ?? ""), parsedUrl.origin))
+        .filter((u): u is string => Boolean(u)),
       pix_price: pixPrice,
       card_price: cardPrice,
       installments_text: installmentsText,
@@ -238,9 +354,7 @@ Deno.serve(async (req: Request) => {
     });
 
     const { data: { user }, error: authError } = await supabase.auth.getUser(userJwt);
-    if (authError || !user) {
-      return jsonResponse({ error: "Invalid or expired user session." }, 401);
-    }
+    if (authError || !user) return jsonResponse({ error: "Invalid or expired user session." }, 401);
 
     const body = (await req.json()) as { url?: string };
     const rawUrl = body.url?.trim();
@@ -260,10 +374,17 @@ Deno.serve(async (req: Request) => {
     const domain = parsedUrl.hostname.replace(/^www\./i, "");
     const storeName = inferStoreName(domain);
 
-    // Layer 2A: Polite VTEX JSON catalog check (C&A, Reserva, etc.)
+    // Layer 2A: Polite VTEX JSON catalog check
     if (parsedUrl.pathname.endsWith("/p")) {
       const vtex = await tryVtexCatalogFallback(parsedUrl);
       if (vtex?.name) {
+        const storedImg = await downloadAndStoreProductImage({
+          supabase,
+          userId: user.id,
+          candidateUrls: vtex.image_urls,
+          refererOrigin: parsedUrl.origin,
+        });
+
         return jsonResponse({
           status: "extracted",
           source_layer: "vtex_catalog",
@@ -273,7 +394,9 @@ Deno.serve(async (req: Request) => {
           name: vtex.name,
           brand: vtex.brand || storeName,
           category: inferCategoryFromText(vtex.name),
-          image_url: vtex.image_url || null,
+          image_url: storedImg?.source_url || vtex.image_urls[0] || null,
+          stored_image_path: storedImg?.stored_image_path ?? null,
+          signed_image_url: storedImg?.signed_image_url ?? null,
           pix_price: vtex.pix_price ?? null,
           card_price: vtex.card_price ?? null,
           installments_text: vtex.installments_text ?? null,
@@ -284,7 +407,7 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // Layer 1 & 2B: Polite server-side HTML fetch (6s timeout, never bypasses CAPTCHA)
+    // Layer 1 & 2B: Polite server-side HTML fetch (6s timeout)
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
     let response: Response;
@@ -311,7 +434,6 @@ Deno.serve(async (req: Request) => {
       clearTimeout(timer);
     }
 
-    // Layer 3: Graceful HTTP 403 / 401 / 429 / anti-bot fallback (e.g., Zara)
     if (response.status === 403 || response.status === 401 || response.status === 429 || response.status === 503) {
       return jsonResponse({
         status: "blocked",
@@ -336,11 +458,9 @@ Deno.serve(async (req: Request) => {
 
     const html = await response.text();
     const lowerHtml = html.toLowerCase();
-
-    // Respect anti-bot/CAPTCHA pages gracefully — never attempt to bypass
     if (
       lowerHtml.includes("cf-challenge") ||
-      lowerHtml.includes("captcha") && !lowerHtml.includes("og:title") && html.length < 35000
+      (lowerHtml.includes("captcha") && !lowerHtml.includes("og:title") && html.length < 35000)
     ) {
       return jsonResponse({
         status: "blocked",
@@ -352,10 +472,11 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // Parse JSON-LD Product + OpenGraph metadata
     const ldProduct = findJsonLdProduct(html);
     const ogTitle = extractMetaTag(html, "property", "og:title");
+    const ogImageSecure = extractMetaTag(html, "property", "og:image:secure_url");
     const ogImage = extractMetaTag(html, "property", "og:image");
+    const twitterImage = extractMetaTag(html, "name", "twitter:image");
     const ogPrice =
       extractMetaTag(html, "property", "product:price:amount") ||
       extractMetaTag(html, "property", "og:price:amount");
@@ -376,7 +497,6 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // Extract brand
     let brand = storeName;
     if (typeof ldProduct?.brand === "string") {
       brand = ldProduct.brand;
@@ -388,27 +508,11 @@ Deno.serve(async (req: Request) => {
       brand = String((ldProduct.brand as Record<string, unknown>).name);
     }
 
-    // Extract image (supports string, array, or ImageObject)
-    let imageUrl = ogImage;
-    if (typeof ldProduct?.image === "string") {
-      imageUrl = ldProduct.image;
-    } else if (Array.isArray(ldProduct?.image) && typeof ldProduct.image[0] === "string") {
-      imageUrl = ldProduct.image[0];
-    } else if (
-      ldProduct?.image &&
-      typeof ldProduct.image === "object" &&
-      typeof (ldProduct.image as Record<string, unknown>).url === "string"
-    ) {
-      imageUrl = String((ldProduct.image as Record<string, unknown>).url);
-    }
-
-    // Extract SKU/variant (especially Renner `?sku=` or URL slug color hint)
     const rennerSku =
       parsedUrl.searchParams.get("sku") ||
       parsedUrl.searchParams.get("skuId") ||
       (typeof ldProduct?.sku === "string" ? ldProduct.sku : null);
 
-    // Extract offer prices & stock
     const offersRaw = ldProduct?.offers;
     const offerList: Array<Record<string, unknown>> = Array.isArray(offersRaw)
       ? (offersRaw as Array<Record<string, unknown>>)
@@ -416,22 +520,36 @@ Deno.serve(async (req: Request) => {
         ? [offersRaw as Record<string, unknown>]
         : [];
     const matchedOffer =
-      (rennerSku
-        ? offerList.find((o) => String(o.sku ?? "") === rennerSku)
-        : null) ?? offerList[0];
+      (rennerSku ? offerList.find((o) => String(o.sku ?? "") === rennerSku) : null) ??
+      offerList[0];
+
+    // Assemble prioritized image candidates (SKU-specific first!)
+    const candidateImageUrls: string[] = [];
+    if (domain.includes("lojasrenner")) {
+      candidateImageUrls.push(...extractRennerSkuImages(html, rennerSku, parsedUrl.origin));
+    }
+    candidateImageUrls.push(...extractImageUrlsFromLdNode(matchedOffer?.image, parsedUrl.origin));
+    candidateImageUrls.push(...extractImageUrlsFromLdNode(ldProduct?.image, parsedUrl.origin));
+    for (const metaImg of [ogImageSecure, ogImage, twitterImage]) {
+      const norm = normalizeImageUrl(metaImg, parsedUrl.origin);
+      if (norm) candidateImageUrls.push(norm);
+    }
+
+    // Download & persist verified product image into user's private storage
+    const storedImg = await downloadAndStoreProductImage({
+      supabase,
+      userId: user.id,
+      candidateUrls: candidateImageUrls,
+      refererOrigin: parsedUrl.origin,
+    });
 
     const offerPrice =
       parseNumericPrice(matchedOffer?.price) ??
       parseNumericPrice(matchedOffer?.lowPrice) ??
       parseNumericPrice(ogPrice);
-
-    // Brazilian Pix discount hint scan (e.g. "R$ 179,90 no Pix")
     const pixMatch = html.match(/R\$\s*([\d.]+,\d{2})\s*(?:no\s*pix|via\s*pix)/i);
     const pixPrice = parseNumericPrice(pixMatch?.[1]) ?? offerPrice;
-
-    // Brazilian installments hint scan (e.g. "5x de R$ 39,98 sem juros")
     const instMatch = html.match(/(\d{1,2}x\s+de\s+R\$\s*[\d.]+,\d{2}(?:\s+sem\s+juros)?)/i);
-
     const availability = String(matchedOffer?.availability ?? "");
     const inStock = !availability.toLowerCase().includes("outofstock");
 
@@ -452,7 +570,9 @@ Deno.serve(async (req: Request) => {
       name: cleanName,
       brand,
       category: inferCategoryFromText(cleanName),
-      image_url: imageUrl,
+      image_url: storedImg?.source_url || candidateImageUrls[0] || null,
+      stored_image_path: storedImg?.stored_image_path ?? null,
+      signed_image_url: storedImg?.signed_image_url ?? null,
       pix_price: pixPrice,
       card_price: offerPrice,
       installments_text: instMatch?.[1] ? decodeHtmlEntities(instMatch[1]) : null,

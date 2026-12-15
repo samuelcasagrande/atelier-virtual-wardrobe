@@ -34,6 +34,8 @@ export interface ExtractedProductData {
   brand?: string
   category?: GarmentCategory
   image_url?: string | null
+  stored_image_path?: string | null
+  signed_image_url?: string | null
   pix_price?: number | null
   card_price?: number | null
   installments_text?: string | null
